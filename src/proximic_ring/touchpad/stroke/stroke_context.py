@@ -69,12 +69,24 @@ CONTEXT_ASSETS = {'legacy': 'stroke-context.json.gz', 'wanxiang': 'stroke-contex
 
 
 class StrokeContext:
-    def __init__(self, data=None, *, model='legacy'):
+    def __init__(self, data=None, *, model='legacy', vocabulary=True):
         self.model = model if data is None else 'custom'
         self.early_language_factor = EARLY_LANGUAGE_FACTOR.get(self.model, 1.)
+        self._vocabulary = None
         if data is None:
-            with gzip.open(files('proximic_ring').joinpath('assets/' + CONTEXT_ASSETS[model]), 'rt', encoding='utf-8') as stream:
-                data = json.load(stream)
+            assets = files('proximic_ring').joinpath('assets')
+            compact = assets.joinpath('stroke-context-wanxiang.ctx')
+            if model == 'wanxiang' and compact.is_file():
+                from .compact_context import CompactContexts
+                contexts = CompactContexts(compact)
+                data = dict(contexts.metadata, contexts=contexts)
+            else:
+                with gzip.open(assets.joinpath(CONTEXT_ASSETS[model]), 'rt', encoding='utf-8') as stream:
+                    data = json.load(stream)
+            overlay = assets.joinpath('stroke-context-news.ctx')
+            if model == 'wanxiang' and vocabulary and overlay.is_file():
+                from .compact_context import CompactContexts
+                self._vocabulary = CompactContexts(overlay)
         self.data = data
 
     def _rows(self, text):
@@ -108,9 +120,26 @@ class StrokeContext:
     def suggestions(self, text, limit=30, *, allowed_characters=None):
         rows = self._rows(text)
         candidates = set(''.join(row[1] for row in rows))
+        extra = None
+        match = re.search(r'[\u3400-\u9fff]+$', text)
+        if self._vocabulary is not None and match:
+            tail = match[0][-3:]
+            for length in range(len(tail), 0, -1):
+                extra = self._vocabulary.get(tail[-length:])
+                if extra is not None:
+                    candidates.update(extra[1])
+                    break
         if allowed_characters is not None:
             candidates.intersection_update(allowed_characters)
-        return sorted(candidates, key=lambda char: (-self._probability(char, rows), char))[:limit]
+        scores = {char: self._probability(char, rows) for char in candidates}
+        if extra is not None and scores:
+            total, followers, counts = extra
+            weight = self._vocabulary.metadata['weight'] * total / (total + 5)
+            mass = sum(scores.values())
+            probabilities = dict(zip(followers, (count / total for count in counts)))
+            scores = {char: (1 - weight) * value / mass + weight * probabilities.get(char, 0)
+                      for char, value in scores.items()}
+        return sorted(candidates, key=lambda char: (-scores[char], char))[:limit]
 
     def character_evidence(self, text, characters):
         """Expose corpus support separately from a candidate's stroke match."""

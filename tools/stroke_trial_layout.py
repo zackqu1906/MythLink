@@ -116,7 +116,7 @@ class TrialPullSlider(QWidget):
         painter.save()
         painter.translate(30, 20)
         painter.rotate({'left': 0, 'up': 90, 'down': -90}[self.direction])
-        for offset in (-3, 3) if destructive else (0,):
+        for offset in (-3, 3) if self.direction in ('left', 'up') else (0,):
             arrow = QPainterPath()
             arrow.moveTo(3 + offset, -4)
             arrow.lineTo(-2 + offset, 0)
@@ -222,9 +222,8 @@ class TrialPunctuationOverlay(QWidget):
             self.x_center = min(max(start.x(), half + 8), self.window.width() - half - 8)
             self.y_center = min(max(grid_top + 8, half + 8), self.window.height() - half - 70)
             progress = pull['progress']
-            x = start.x() + (self.x_center - start.x()) * progress
-            y = start.y() + (self.y_center - start.y()) * progress
-            self.slider.move(round(x - 30), round(y - 29))
+            top = anchor.mapTo(self.window, anchor.rect().topLeft()).y()
+            self.slider.move(round(start.x() - 30), top - self.slider.height())
             self.slider.set_progress(progress)
         opened = bool(pull and pull['opened'])
         cancel_progress = pull.get('cancel_progress', 0) if opened else 0

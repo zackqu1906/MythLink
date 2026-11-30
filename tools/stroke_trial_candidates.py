@@ -3,7 +3,7 @@ import base64
 import sys
 
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QPainter
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QPushButton, QStyle, QStyleOptionButton
 
@@ -187,7 +187,13 @@ class DirectionActionButton(QPushButton):
             painter.drawText(QRectF(12, 7, self.width() - 24, 21), Qt.AlignLeft | Qt.AlignVCenter, self.arrow)
         font.setPixelSize(min(46 if self.title != '下一页' else 34, max(22, self.height() // 3)))
         painter.setFont(font)
-        painter.drawText(QRectF(6, 25, self.width() - 12, max(22, self.height() - 54)), Qt.AlignCenter, self.symbol)
+        glyph = QPainterPath()
+        glyph.addText(0, 0, font, self.symbol)
+        center = glyph.boundingRect().center()
+        painter.save()
+        painter.translate(self.width() / 2 - center.x(), self.height() / 2 - center.y())
+        painter.fillPath(glyph, ink)
+        painter.restore()
         font.setPixelSize(12 if self.height() >= 115 else 11)
         painter.setFont(font)
         painter.drawText(QRectF(6, self.height() - 25, self.width() - 12, 18), Qt.AlignCenter, self.title)
