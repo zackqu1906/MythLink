@@ -42,3 +42,15 @@ def test_legacy_and_custom_models_get_no_early_boost():
     bonuses = {'好': .5}
     assert early_bonuses(legacy, bonuses, 1) is bonuses and early_bonuses(custom, bonuses, 1) is bonuses
     assert early_bonuses(object(), bonuses, 1) is bonuses
+
+
+def test_wanxiang_keeps_zero_low_byte_common_characters():
+    from proximic_ring.touchpad.stroke.stroke_common import common_characters
+    predictor = StrokeContext(model='wanxiang')
+    escaped = [char for char in common_characters() if ord(char) & 0xFF == 0]
+    assert len(escaped) == 25
+    for char in escaped:
+        assert char in predictor.data['unigrams']
+        assert predictor.suggestions(char, allowed_characters=common_characters())
+    for context, target in [('一', '个'), ('开', '始'), ('需', '要'), ('最', '近')]:
+        assert target in predictor.suggestions(context, limit=30)

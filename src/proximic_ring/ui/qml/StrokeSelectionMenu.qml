@@ -122,14 +122,32 @@ Rectangle {
                         x: 12; y: 7
                         text: action.modelData.arrow; color: parent.ink; font.pixelSize: parent.large ? 14 : 12
                     }
-                    Text {
+                    Canvas {
                         id: actionSymbol
-                        anchors { left: parent.left; right: parent.right; top: actionDirection.bottom; bottom: actionCaption.top
-                                  leftMargin: 8; rightMargin: 8; topMargin: 2; bottomMargin: 2 }
-                        horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
-                        text: action.modelData.symbol || ""; color: parent.ink
-                        font.pixelSize: Math.min(46, Math.round(parent.height / 3))
-                        fontSizeMode: Text.Fit; minimumPixelSize: 12
+                        anchors.fill: parent
+                        readonly property color color: parent.ink
+                        readonly property var outline: action.modelData.symbol
+                            ? menu.touchpad.punctuationOutline(action.modelData.symbol) : []
+                        readonly property real glyphScale: Math.min(46, Math.round(height / 3)) / 96
+                        onColorChanged: requestPaint()
+                        onOutlineChanged: requestPaint()
+                        onWidthChanged: requestPaint()
+                        onHeightChanged: requestPaint()
+                        onAvailableChanged: if (available) requestPaint()
+                        onPaint: {
+                            const c = getContext("2d"); c.reset()
+                            c.translate(width / 2, height / 2)
+                            c.scale(glyphScale, glyphScale)
+                            c.fillStyle = color
+                            c.beginPath()
+                            for (const contour of outline) {
+                                c.moveTo(contour[0][0], contour[0][1])
+                                for (let i = 1; i < contour.length; i++)
+                                    c.lineTo(contour[i][0], contour[i][1])
+                                c.closePath()
+                            }
+                            c.fill()
+                        }
                     }
                     Shape {
                         visible: action.modelData.action === "delete"
@@ -399,12 +417,13 @@ Rectangle {
         Row {
             anchors.horizontalCenter: parent.horizontalCenter
             y: 9; spacing: -8
+            rotation: slider.arrowRotation === 90 ? 90 : 0
             Repeater {
-                model: slider.destructive || slider.arrowRotation === 180 ? 2 : 1
+                model: slider.arrowRotation === -90 ? 1 : 2
                 UiIcon {
                     width: 22; height: 22
                     symbol: slider.arrowRotation === 180 ? "chevron-right" : "chevron-left"
-                    rotation: slider.arrowRotation === 180 ? 0 : slider.arrowRotation
+                    rotation: slider.arrowRotation === 180 || slider.arrowRotation === 90 ? 0 : slider.arrowRotation
                     ink: slider.ink
                 }
             }
@@ -432,7 +451,8 @@ Rectangle {
         id: punctuationSlider
         objectName: "strokePunctuationPull"
         z: 3
-        x: menu.punctuationX - width / 2; y: menu.punctuationY - height / 2
+        x: menu.cells["up"] ? grid.x + menu.cells["up"].x + (menu.cells["up"].width - width) / 2 : (menu.width - width) / 2
+        y: grid.y - height
         shown: !!menu.punctuationPull && !menu.morePunctuationOpen
         progress: menu.punctuationPull?.progress || 0
         arrowRotation: 90

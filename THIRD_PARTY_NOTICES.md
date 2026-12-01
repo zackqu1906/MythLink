@@ -266,7 +266,8 @@ branch as `tools/build_stroke_context.py`; this integration includes the generat
 
 ## Wanxiang context data
 
-`assets/stroke-context-wanxiang.json.gz` is derived from rime-wanxiang-data by
+`assets/stroke-context-wanxiang.ctx` (with `stroke-context-wanxiang.json.gz` as
+the source build artifact) is derived from rime-wanxiang-data by
 amzxyz (https://github.com/amzxyz/rime-wanxiang-data), licensed under Creative
 Commons Attribution 4.0 International (CC BY 4.0,
 https://creativecommons.org/licenses/by/4.0/). It uses the grammar model
@@ -277,6 +278,20 @@ pruned and rescaled by `tools/build_stroke_context_wanxiang.py`; source file
 SHA-256 values are embedded in the asset. No Wanxiang program code is used; the
 `.gram` layout is read following librime-octagram (BSD-3-Clause,
 https://github.com/lotem/librime-octagram).
+
+The `.ctx` representation uses an index and independently compressed blocks.
+It preserves the source attribution and counts in its metadata and records.
+
+## THUCNews context supplement
+
+`assets/stroke-context-news.ctx` contains next-character counts derived from
+20,000 training titles in the THUCNews subset distributed by huwenxing at
+https://github.com/649453932/Chinese-Text-Classification-Pytorch . The original
+THUCNews corpus is from THUNLP, http://thuctc.thunlp.org/ .
+The subset covers ten news categories. Contexts observed fewer than twice are
+removed. Dataset and selected-text hashes are embedded in the compact asset.
+Dataset rights are subject to the upstream corpus terms independently of
+the classification project's code license.
 
 ## Ringo touchpad model and MNN
 

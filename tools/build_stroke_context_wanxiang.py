@@ -31,6 +31,7 @@ import json
 import math
 from pathlib import Path
 import struct
+import sys
 
 import numpy as np
 
@@ -44,6 +45,20 @@ KEEP = {1: 200, 2: 80, 3: 30}
 # This setting (~5 MB) ranked trial targets as well as one twice its size.
 LIMIT = {1: None, 2: 25000, 3: 12000}
 CJK = range(0x4E00, 0xA000)
+
+
+def encode_char(char):
+    """Encode supported Han characters using librime-octagram's two-byte form.
+
+    https://github.com/lotem/librime-octagram/blob/master/src/gram_encoding.cc
+    A zero low byte is represented by E1 followed by the shifted high byte.
+    """
+    codepoint = ord(char)
+    if codepoint not in CJK:
+        raise ValueError(f'unsupported grammar character: {char!r}')
+    high = (codepoint >> 8) + 0x40
+    low = codepoint & 0xFF
+    return (high, low) if low else (0xE1, high)
 
 
 class Gram:
@@ -76,8 +91,9 @@ class Gram:
 
     def extend(self, nodes, chars, block=2000):
         """Child node of every node for every character (two encoded bytes), or -1."""
-        first = np.array([(ord(c) >> 8) + 0x40 for c in chars], np.int64)
-        second = np.array([ord(c) & 0xFF for c in chars], np.int64)
+        encoded = [encode_char(c) for c in chars]
+        first = np.array([pair[0] for pair in encoded], np.int64)
+        second = np.array([pair[1] for pair in encoded], np.int64)
         result = np.full((len(nodes), len(chars)), -1, np.int64)
         for start in range(0, len(nodes), block):
             part = nodes[start:start+block]
@@ -91,7 +107,7 @@ class Gram:
     def walk(self, text):
         node = np.array([0], np.int64)
         for ch in text:
-            for label in ((ord(ch) >> 8) + 0x40, ord(ch) & 0xFF):
+            for label in encode_char(ch):
                 node = self.step(node, np.array([label], np.int64))
                 if node[0] < 0:
                     return -1
@@ -99,8 +115,7 @@ class Gram:
 
 
 def encodable(char):
-    # Characters whose low byte is 0 use a three-byte form; none are common.
-    return ord(char) in CJK and ord(char) & 0xFF
+    return ord(char) in CJK
 
 
 def read_dict(path):
@@ -227,6 +242,10 @@ def main():
                          contextTotal=CONTEXT_TOTAL)
     with gzip.open(args.output, 'wt', encoding='utf-8') as stream:
         json.dump(data, stream, ensure_ascii=False, separators=(',', ':'))
+    sys.path.insert(0, str(ROOT / 'src'))
+    from proximic_ring.touchpad.stroke.compact_context import write_compact_context
+    compact_output = args.output.with_suffix('').with_suffix('.ctx')
+    write_compact_context(compact_output, data)
     print(f"{args.output}: {len(data['contexts'])} contexts, {len(data['unigrams'])} unigrams, "
           f"{args.output.stat().st_size/1e6:.1f} MB")
 

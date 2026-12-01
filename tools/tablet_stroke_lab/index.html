@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>笔画空间采集</title><link rel="stylesheet" href="/style.css"></head>
+<body><main>
+<header><div><h1>笔画空间采集</h1><p>在屏幕上留下落点，让戒指记录两笔之间的运动。</p></div><span id="connection" role="status">正在连接电脑…</span></header>
+<div class="layout"><section class="writing" aria-label="书写区域">
+<div class="prompt"><div><h2 id="title">横向移位</h2><p id="instruction"></p></div><span id="progress">1 / 8</span></div>
+<svg id="pad" viewBox="0 0 1000 1000" aria-label="书写板，坐标原点在左上，向右为 X，向下为 Y">
+<rect width="1000" height="1000" fill="#fffefa"/><g stroke="#dfded3" stroke-width="2" stroke-dasharray="8 8"><path d="M500 0V1000M0 500H1000M0 0L1000 1000M1000 0L0 1000"/></g><g id="guide"></g><g id="ink"></g></svg>
+<div class="under"><span id="strokeCount">尚未开始</span><span>左上 (0, 0) · 右下 (1, 1)</span></div>
+<div class="actions"><button id="redo" disabled>重写本次</button><button id="begin" class="primary" disabled>开始这一题</button><button id="save" class="primary" disabled>保存并下一题</button></div>
+<p id="message" role="status">先连接戒指，再同步时钟。</p>
+</section>
+<aside><h2>采集准备</h2><label for="device">戒指名称</label><input id="device" value="Ringo" autocomplete="off"><button id="connect">连接戒指并采集 IMU</button>
+<dl><div><dt>原始 IMU</dt><dd id="imu">未连接</dd></div><div><dt>网页同步往返</dt><dd id="syncState">未同步</dd></div><div><dt>本机待上传</dt><dd id="pending">0 次</dd></div></dl>
+<label for="task">练习任务</label><select id="task"></select>
+<label for="notes">佩戴与姿势备注</label><input id="notes" placeholder="如：右食指，戒指朝上，平板平放">
+<label for="width">书写框实际宽度（mm，可选）</label><input id="width" type="number" min="20" max="500" placeholder="用尺测量，不按屏幕像素猜测">
+<button id="sync">重新同步时钟</button><button id="retry">重试上传待存数据</button><button id="export">下载本机待存备份</button><button id="stop">结束采集并断开戒指</button>
+<div class="note"><h3>先做一小批</h3><p>固定平板与佩戴方向。开始后静止 2 秒，再用戴戒指的手指按编号书写。每题可重复采集。</p><p>灰线是提示，深色线才是实际触点。抬手过程只标记起点与落点，不测离屏高度。网页往返延迟不等于 IMU 对齐误差。</p><p>屏幕旋转、切到后台或触摸取消会中止本题，请重写。整个会话的 IMU 连续保存在电脑上。</p></div>
+</aside></div></main><script src="/app.js"></script></body></html>

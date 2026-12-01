@@ -75,6 +75,13 @@ R1-PC wheel 随源码放在 [third_party/r1-sdk](../third_party/r1-sdk)。Window
 
 Ringo 的 Windows 和 macOS SDK 代码、平台库和原始 wheel 也已随源码提供。首次在新电脑上运行安装脚本时需要下载公共 Python 依赖和构建工具。
 
+笔画联想使用 `assets/stroke-context-wanxiang.ctx` 和 `assets/stroke-context-news.ctx`。
+它们由索引和分块压缩数据组成，运行时通过内存映射查询，并限制已解压块和行的缓存数量。
+万象构建脚本会同时生成供复查的 `.json.gz` 和运行时的 `.ctx`；打包配置排除重复的万象 JSON 资源。
+已有 JSON 资源可用 `python tools/build_compact_stroke_context.py` 转换。
+扩充语料通过该脚本的 `--corpus <training-arms.json>` 参数构建，输入格式为实验记录的
+`arms.real_large` 文本数组，选取 `source` 为 `THUCNews` 的记录，并保留总计出现至少两次的上下文。
+
 PyInstaller 配方为 `packaging/mythlink.spec`。固件 ZIP、SDK 动态库、随包检测模型、笔画词典和 UI 素材是产品资源，应保留在 Git 中。大型 ASR / 文本模型由应用按需下载，不随仓库和主安装包发布。
 
 替换固件见[固件说明](FIRMWARE.md)。浏览器构建会复制[扩展安装说明](BROWSER_EXTENSION.md)，因此 `documentation/` 需要随源码分发。

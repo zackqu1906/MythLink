@@ -33,7 +33,7 @@ legacy_excludes = workflow_policy['excluded_modules'](source_root)
 if importlib.util.find_spec('ring_python_sdk_r1') is None:
     raise RuntimeError('Install the project R1 wheel with tools/install_r1_sdk.py before building.')
 
-datas = [item for item in collect_data_files("proximic_ring")
+datas = [item for item in collect_data_files("proximic_ring", excludes=["assets/stroke-context-wanxiang.json.gz"])
          if workflow_policy['include_data'](item[0]) and '/assets/firmware/' not in Path(item[0]).as_posix()]
 datas += [(str(path), 'proximic_ring/assets/firmware') for path in firmware_directory.iterdir() if path.is_file()]
 datas.append((str(version_file), 'proximic_ring'))
