@@ -60,6 +60,9 @@ else
 fi
 /bin/zsh scripts/build-input-method.sh
 /bin/zsh scripts/build-proximity.sh
+if [[ ! -f .runtime/opus/lib/libopus.0.dylib || ! -f .runtime/opus/COPYING.libopus ]]; then
+    /bin/bash scripts/install-opus-macos.sh
+fi
 /bin/bash scripts/install-node-macos.sh
 PROXIMIC_CMAKE="${PROXIMIC_CMAKE:-$VENV_ROOT/bin/cmake}" /bin/bash scripts/build-llama-macos.sh
 "$PYTHON" tools/build_browser_extension.py --identity "$APPLE_SIGNING_IDENTITY"
@@ -109,6 +112,7 @@ PROXIMIC_DATA_HOME="$SMOKE_DATA_ROOT" \
 SMOKE_LOG="$SMOKE_DATA_ROOT/logs/diagnostic.log"
 if [[ ! -f "$SMOKE_LOG" ]] \
     || ! grep -q "bundled ADPCM decoder ready" "$SMOKE_LOG" \
+    || ! grep -q "bundled Opus decoder ready" "$SMOKE_LOG" \
     || ! grep -q "bundled QML files ready" "$SMOKE_LOG" \
     || ! grep -q "macOS input method transport ready" "$SMOKE_LOG" \
     || ! grep -q "bundled input method installer ready" "$SMOKE_LOG" \

@@ -160,6 +160,13 @@ def run() -> int:
         if package_self_check:
             if sys.platform in {'win32', 'darwin'}:
                 _verify_touchpad_runtime()
+                if is_frozen():
+                    from ring_python_sdk.audio.opus_codec import OpusBlockDecoder
+                    # One 100 ms block of five 20 ms Opus silence frames.
+                    opus = struct.pack("<HB", 1600, 5) + bytes.fromhex("0300f8fffe") * 5
+                    if len(OpusBlockDecoder().decode_block(opus)) != 3200:
+                        raise RuntimeError("内置 Opus 解码自检失败")
+                    print("[startup] bundled Opus decoder ready")
             from proximic_ring.agent_workflow.history.package_check import verify_runtime
             verify_runtime(frozen=is_frozen())
             print("[startup] Computer History recommendation runtime ready")

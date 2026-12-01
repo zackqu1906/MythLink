@@ -18,7 +18,7 @@ import re
 import sys
 import threading
 import time
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 import numpy as np
 
@@ -31,6 +31,9 @@ from ..cli import _build_detector, _build_session_controller
 from .detection.events import Stage2Event
 from ..gestures.gesture_settings import BoundGestureEvent, GestureBindings
 from .runner import format_event
+
+if TYPE_CHECKING:
+    from ring_python_sdk.core.mic_recording import MicRecordingListItem
 
 
 # ``ctypes.wintypes`` is not portable: importing it on macOS raises
@@ -619,6 +622,9 @@ class RecognitionRuntime:
         utterance_commands=None,
         audio_settings: LiveAudioSettings | None = None,
         on_ring_source: Callable[[object], None] | None = None,
+        recording_observer: Callable[[str, MicRecordingListItem, bytes, bool], None] | None = None,
+        recording_known: Callable[[str, MicRecordingListItem], bool] | None = None,
+        recording_status: Callable[[str], None] | None = None,
         on_audio_configuring: Callable[[], None] | None = None,
         on_audio_configured: Callable[[object, str], None] | None = None,
         defer_voice: bool = False,
@@ -664,6 +670,8 @@ class RecognitionRuntime:
             imu_observer=imu_buffer.append if imu_buffer is not None else None,
             battery_observer=on_battery,
             imu_hz=imu_hz,
+            **({"recording_observer": recording_observer, "recording_known": recording_known,
+                "recording_status": recording_status} if recording_observer is not None and not is_r1 else {}),
             **({"audio_enabled": False} if defer_voice or self.settings.audio_source == "microphone"
                or self.settings.ring_mic_on_demand else {}),
             **({"ring_family": "R1", "pairing_observer": lambda: on_state("请确认系统蓝牙配对")}

@@ -88,7 +88,7 @@ ApplicationWindow {
     property int currentPage: 0
     // Keep association features implemented, but hide their UI surfaces.
     readonly property bool associationUiVisible: false
-    readonly property var pageTitles: ["我的 Ring", "听写与编辑", "手势控制", "平面触控", "历史记录", "自动锁屏"]
+    readonly property var pageTitles: ["我的 Ring", "听写与编辑", "手势控制", "平面触控", "历史记录", "自动锁屏", "语音随记"]
     property bool voiceNavigationExpanded: true
     readonly property int sidebarWidth: 220
     // ApplicationWindow keeps content below the native traffic lights via its
@@ -645,10 +645,13 @@ ApplicationWindow {
         objectName: "mainSidebar"
         width: root.sidebarWidth
         anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.left: parent.left
+        readonly property bool compact: height < 575
         color: uiTheme.sidebar
         ColumnLayout {
             anchors.fill: parent; anchors.leftMargin: 20; anchors.rightMargin: 20
-            anchors.topMargin: 24; anchors.bottomMargin: 16; spacing: 8
+            anchors.topMargin: sidebar.compact ? 16 : 24
+            anchors.bottomMargin: sidebar.compact ? 12 : 16
+            spacing: sidebar.compact ? 4 : 8
             Image {
                 objectName: "mythlinkLogo"
                 Layout.topMargin: 8; Layout.bottomMargin: 16
@@ -668,6 +671,14 @@ ApplicationWindow {
                     FigmaNavItem { objectName: "mainNav4"; width: parent.width; text: "历史记录"; childRoute: true; checked: root.currentPage === 4; onClicked: root.showVoice(true) }
                 }
                 Image { x: 0; y: 0; source: "../assets/figma/redesign-383-9247-tree-ends-at-last-voice-child.svg" }
+            }
+            FigmaNavItem {
+                objectName: "mainNav6"
+                Layout.fillWidth: true
+                text: "语音随记"
+                iconAsset: "../assets/figma/icon-book.svg"
+                checked: root.currentPage === 6
+                onClicked: root.currentPage = 6
             }
             FigmaNavItem { objectName: "mainNav3"; Layout.fillWidth: true; text: "平面触控"; symbol: "pointer"; checked: root.currentPage === 3; onClicked: root.currentPage = 3 }
             FigmaNavItem { objectName: "mainNav5"; Layout.fillWidth: true; text: "自动锁屏"; symbol: "lock"; checked: root.currentPage === 5; onClicked: root.currentPage = 5 }
@@ -709,7 +720,7 @@ ApplicationWindow {
                 width: Math.max(200, parent.width - 220); spacing: 0
                 Label { height: (root.currentPage === 1 || root.currentPage === 2) ? 36 : implicitHeight; verticalAlignment: Text.AlignVCenter; text: root.pageTitles[root.currentPage]; color: uiTheme.text; font.pixelSize: 28; font.weight: Font.Bold }
                 Label {
-                    visible: root.currentPage !== 0
+                    visible: root.currentPage !== 0 && root.currentPage !== 6
                     height: (root.currentPage === 1 || root.currentPage === 2) ? 24 : implicitHeight
                     verticalAlignment: Text.AlignVCenter
                     width: parent.width; elide: Text.ElideRight
@@ -853,6 +864,12 @@ ApplicationWindow {
         visible: root.currentPage === 5
         controller: appController
         onSettingsRequested: root.showSettings(6)
+    }
+
+    VoiceNotesPage {
+        parent: pageBody; anchors.fill: parent
+        visible: root.currentPage === 6
+        notes: appController.voiceNotes || null
     }
 
         PreferencesDialog {

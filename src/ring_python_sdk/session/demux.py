@@ -35,6 +35,7 @@ from ring_python_sdk.core.constants import (
     SUBCMD_HEALTH_READ_END,
     SUBCMD_HEALTH_STATUS,
     SUBCMD_MIC_RECORD_DATA,
+    SUBCMD_MIC_RECORD_FINISHED,
     SUBCMD_MIC_RECORD_LIST_END,
     SUBCMD_MIC_RECORD_LIST_ITEM,
     SUBCMD_MIC_RECORD_READ_END,
@@ -52,6 +53,7 @@ from ring_python_sdk.core.mac_status import format_mac, parse_mac_status
 from ring_python_sdk.core.mic_recording import (
     MicRecordingDataChunk,
     parse_mic_record_data,
+    parse_mic_record_finished,
     parse_mic_record_list_end,
     parse_mic_record_list_item,
     parse_mic_record_read_end,
@@ -103,6 +105,13 @@ class DemuxMixin:
         elif (
             cmd == CMD_MIC
             and len(data) >= 2
+            and data[1] == SUBCMD_MIC_RECORD_FINISHED
+        ):
+            if parse_mic_record_finished(data) is not None:
+                self._mic_record_finished_event.set()
+        elif (
+            cmd == CMD_MIC
+            and len(data) >= 2
             and data[1] == SUBCMD_MIC_RECORD_LIST_ITEM
         ):
             item = parse_mic_record_list_item(data)
@@ -131,14 +140,21 @@ class DemuxMixin:
         ):
             chunk = parse_mic_record_data(data)
             if chunk is not None:
-                if not self._mic_record_read_buf:
-                    self._mic_record_read_off = chunk.offset
-                self._mic_record_read_buf.extend(chunk.payload)
-                self.mic_recording_last_data = MicRecordingDataChunk(
-                    chunk.recording_id,
-                    self._mic_record_read_off,
-                    bytes(self._mic_record_read_buf),
-                )
+                if chunk.offset != self._mic_record_read_next_off:
+                    self._mic_record_read_error = "non-contiguous MIC recording data"
+                elif (
+                    self.mic_recording_last_data is not None
+                    and chunk.recording_id != self.mic_recording_last_data.recording_id
+                ):
+                    self._mic_record_read_error = "MIC recording ID changed within one READ page"
+                else:
+                    self._mic_record_read_buf.extend(chunk.payload)
+                    self._mic_record_read_next_off += len(chunk.payload)
+                    self.mic_recording_last_data = MicRecordingDataChunk(
+                        chunk.recording_id,
+                        self._mic_record_read_off,
+                        bytes(self._mic_record_read_buf),
+                    )
         elif (
             cmd == CMD_MIC
             and len(data) >= 2

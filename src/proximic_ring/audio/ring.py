@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+import errno
+import logging
 import math
 import queue
 import sys
 import threading
 import time
 from concurrent.futures import Future
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 from pathlib import Path
 
 import numpy as np
@@ -18,6 +20,10 @@ from ..ble_runtime import run_ble
 from ..platforms.macos.mac_activity import MacActivity
 from .base import AudioSource
 
+if TYPE_CHECKING:
+    from ring_python_sdk.core.mic_recording import MicRecordingListItem
+
+log = logging.getLogger(__name__)
 _STOP = object()
 
 # Stream-monitor defaults.  These are intentionally kept inside ring.py so the
@@ -41,6 +47,9 @@ _MIC_RESTART_PAUSE_S = 0.25
 _DEFAULT_IMU_HZ = 50
 _DEFAULT_IMU_FRAMES_PER_PACKET = 10
 _BATTERY_REFRESH_INTERVAL_S = 60.0
+_RECORDING_POLL_S = 20.0
+_RECORDING_PAGE_BYTES = 2048
+_RECORDING_PAGE_TIMEOUT_S = 2.0
 
 
 def _connection_backend() -> str:
@@ -96,6 +105,9 @@ class RingAudioSource(AudioSource):
             [int | None, int | None, int | None], None
         ]
         | None = None,
+        recording_observer: Callable[[str, MicRecordingListItem, bytes, bool], None] | None = None,
+        recording_known: Callable[[str, MicRecordingListItem], bool] | None = None,
+        recording_status: Callable[[str], None] | None = None,
         imu_hz: int = _DEFAULT_IMU_HZ,
         audio_enabled: bool = True,
         cancel_event: threading.Event | None = None,
@@ -139,6 +151,9 @@ class RingAudioSource(AudioSource):
         self.gestures_active = False
         self.gesture_error = None
         self.battery_observer = battery_observer
+        self.recording_observer = recording_observer
+        self.recording_known = recording_known
+        self.recording_status = recording_status
         self.imu_hz = int(imu_hz)
         self.audio_enabled = bool(audio_enabled)
         self.microphone_unavailable_reason = ""
@@ -734,6 +749,78 @@ class RingAudioSource(AudioSource):
         await self._print_battery_status(session)
         await self._battery_refresh_loop(session)
 
+    async def _recording_sync_loop(self, session) -> None:
+        address = session.target_address.lower()
+        status = ""
+
+        def publish(message: str) -> None:
+            nonlocal status
+            if status != message:
+                status = message
+                if self.recording_status is not None:
+                    self.recording_status(message)
+
+        completed = None
+        try:
+            while not self._stop.is_set():
+                try:
+                    latest = await session.mic_recording_list(timeout_s=1.0)
+                    if latest is not None and latest != completed:
+                        if self.recording_known is None or not self.recording_known(address, latest):
+                            publish("正在同步戒指录音…")
+                            await self._sync_recordings(session, address, latest, completed)
+                        completed = latest
+                    publish("")
+                except OSError as exc:
+                    if exc.errno == errno.EBUSY:
+                        publish("")
+                    else:
+                        publish("同步录音失败，稍后重试")
+                        log.warning("Ringo recording sync failed: %s", exc)
+                except Exception as exc:
+                    publish("同步录音失败，稍后重试")
+                    log.warning("Ringo recording sync failed: %s", exc)
+                await session.wait_mic_recording_finished(_RECORDING_POLL_S)
+        finally:
+            publish("")
+
+    async def _sync_recordings(self, session, address: str, latest, completed) -> None:
+        from ring_python_sdk.core.constants import MIC_ENCODE_ADPCM, MIC_RECORD_FLAG_ADPCM
+        from ring_python_sdk.core.mic_recording import MicRecordingListItem, iter_mic_recording_blocks
+
+        # LIST returns only the newest file. Retained recordings have sequential IDs;
+        # an ENOENT marks the oldest file still on the ring. Store the head last so
+        # knowing that item on reconnect means its earlier recordings were checked.
+        previous_id = completed.recording_id if completed is not None else -1
+        lower_id = previous_id if previous_id < latest.recording_id else -1
+        for recording_id in range(latest.recording_id - 1, lower_id, -1):
+            try:
+                raw = await session.mic_recording_download(
+                    recording_id, _RECORDING_PAGE_BYTES, timeout_s=_RECORDING_PAGE_TIMEOUT_S,
+                )
+            except OSError as exc:
+                if exc.errno == errno.ENOENT:
+                    break
+                raise
+            blocks = iter_mic_recording_blocks(raw)
+            first = next(blocks, None)
+            if first is None:
+                continue
+            flags = (MIC_RECORD_FLAG_ADPCM
+                     if session.mic_recording_last_read_end.encode == MIC_ENCODE_ADPCM else 0)
+            item = MicRecordingListItem(
+                recording_id, len(raw), (1 + sum(1 for _ in blocks)) * 100,
+                first.uptime_ms, 0, flags,
+            )
+            await asyncio.to_thread(self.recording_observer, address, item, raw, False)
+
+        if latest.bytes:
+            raw = await session.mic_recording_download(
+                latest.recording_id, _RECORDING_PAGE_BYTES,
+                expected_bytes=latest.bytes, timeout_s=_RECORDING_PAGE_TIMEOUT_S,
+            )
+            await asyncio.to_thread(self.recording_observer, address, latest, raw, True)
+
     def _publish_battery_status(
         self,
         battery_pct: int | None,
@@ -936,6 +1023,7 @@ class RingAudioSource(AudioSource):
                 connection_backend=_connection_backend(),
             )
         battery_refresh_task: asyncio.Task[None] | None = None
+        recording_sync_task: asyncio.Task[None] | None = None
 
         try:
             connected = await self._connect_until_stopped(session)
@@ -1013,6 +1101,11 @@ class RingAudioSource(AudioSource):
                         "Ring connected, but no microphone audio was received. "
                         f"The device was disconnected; reconnect manually.{hint}"
                     )
+
+            if self.recording_observer is not None and not is_r1 and not self.microphone_unavailable_reason:
+                recording_sync_task = asyncio.create_task(
+                    self._recording_sync_loop(session), name="proximic-ringo-recording-sync",
+                )
 
             # Start the stall timer from MIC ON.  If the Ring never sends the
             # first callback, that is treated exactly like a stream stall.
@@ -1197,6 +1290,9 @@ class RingAudioSource(AudioSource):
                 task.cancel()
             if requests:
                 await asyncio.gather(*requests, return_exceptions=True)
+            if recording_sync_task is not None:
+                recording_sync_task.cancel()
+                await asyncio.gather(recording_sync_task, return_exceptions=True)
             if battery_refresh_task is not None:
                 battery_refresh_task.cancel()
                 try:

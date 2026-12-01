@@ -85,6 +85,11 @@ class RingSession(DemuxMixin, ConnectionMixin, IdentityMixin, SensorsMixin, Stat
     mic_recording_last_read_end: MicRecordingReadEnd | None = None
     _mic_record_read_buf: bytearray = field(default_factory=bytearray, repr=False)
     _mic_record_read_off: int = 0
+    _mic_record_read_next_off: int = 0
+    _mic_record_read_error: str | None = None
+    _mic_record_finished_event: asyncio.Event = field(
+        default_factory=asyncio.Event, repr=False
+    )
     _mic_record_status_event: asyncio.Event = field(
         default_factory=asyncio.Event, repr=False
     )

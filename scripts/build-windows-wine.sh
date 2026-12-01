@@ -6,7 +6,7 @@ if [[ "$(uname -s)" != "Linux" || "$(uname -m)" != "x86_64" ]]; then
     echo 'The Wine build requires a Linux x86-64 runner.' >&2
     exit 1
 fi
-for tool in wine winepath wineserver curl unzip sha256sum tar; do
+for tool in wine winepath wineserver curl unzip sha256sum tar zstd; do
     if ! command -v "$tool" >/dev/null; then
         echo "Missing build tool $tool" >&2
         exit 1
@@ -101,6 +101,15 @@ wine "$windows_python" -c 'import torch; assert torch.version.cuda is None; asse
 wine "$windows_python" -m pip install -c "$wine_constraints" \
     '.[ring,touchpad,asr-streaming-sensevoice,asr-funasr-nano,asr-volcengine,ui]' -r requirements-packaging.txt
 wine "$windows_python" tools/install_r1_sdk.py
+# Match the pinned native Windows runtime in install-opus-runtime.ps1.
+opus_package='mingw-w64-x86_64-opus-1.6.1-1-any.pkg.tar.zst'
+curl -fsSL --connect-timeout 20 --max-time 180 --retry 2 -o "$build_tools/$opus_package" \
+    "https://mirror.msys2.org/mingw/mingw64/$opus_package"
+printf '%s  %s\n' 8ff5a273c811e64c5af4c886b6f5d7a8aefca30ef2c7942a7e0a7e62c49e1c25 \
+    "$build_tools/$opus_package" | sha256sum --check
+tar -xf "$build_tools/$opus_package" -C "$build_tools" mingw64/bin/libopus-0.dll mingw64/share/licenses/opus/COPYING
+install -D -m 644 "$build_tools/mingw64/bin/libopus-0.dll" .runtime/opus/opus.dll
+install -D -m 644 "$build_tools/mingw64/share/licenses/opus/COPYING" .runtime/opus/COPYING.libopus
 wine "$windows_python" -m PyInstaller --noconfirm --clean 'packaging\mythlink.spec'
 
 if ! PROXIMIC_DATA_HOME='C:\Mythlink-build-check' wine dist/Mythlink/Mythlink.exe --self-check-package; then

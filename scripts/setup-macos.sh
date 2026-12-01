@@ -59,6 +59,10 @@ fi
 "$VENV_PYTHON" -m pip install --upgrade "pip==26.2.1" "setuptools==81.0.0" "wheel==0.48.0"
 "$VENV_PYTHON" -m pip install -c "$CONSTRAINT_FILE" -e ".[ring,touchpad,asr-streaming-sensevoice,asr-funasr-nano,asr-volcengine,ui,dev]" -r requirements-packaging.txt
 "$VENV_PYTHON" tools/install_r1_sdk.py
+if [[ ! -f "$RUNTIME_ROOT/opus/lib/libopus.0.dylib" || ! -f "$RUNTIME_ROOT/opus/COPYING.libopus" ]]; then
+    /bin/bash scripts/install-opus-macos.sh
+fi
+"$VENV_PYTHON" -c 'from ring_python_sdk.audio.opus_codec import OpusBlockDecoder; OpusBlockDecoder(); print("Opus decoder: ready")'
 /bin/bash scripts/install-node-macos.sh
 PROXIMIC_CMAKE="$VENV_ROOT/bin/cmake" /bin/bash scripts/build-llama-macos.sh
 "$VENV_PYTHON" -c 'import torch, torchaudio, PySide6, bleak, cryptography, funasr, modelscope_hub, transformers, websocket, asr_decoder, online_fbank, proximic_ring, ring_python_sdk; import proximic_ring.ui.main; assert torch.version.cuda is None; print("Torch:", torch.__version__); print("Compute: cpu"); print("macOS installation self-check passed.")'

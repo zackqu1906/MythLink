@@ -5,6 +5,7 @@ import QtQuick.Layouts
 AbstractButton {
     id: control
     property string symbol: ""
+    property url iconAsset
     property bool childRoute: false
     property bool disclosure: false
     property bool expanded: true
@@ -21,7 +22,7 @@ AbstractButton {
     contentItem: RowLayout {
         spacing: 12
         Item { Layout.preferredWidth: control.childRoute ? 32 : 0 }
-        FigmaIcon { visible: !control.childRoute; symbol: control.symbol; selected: control.checked; Layout.preferredWidth: 20; Layout.preferredHeight: 20 }
+        FigmaIcon { visible: !control.childRoute; symbol: control.symbol; asset: control.iconAsset; selected: control.checked; Layout.preferredWidth: 20; Layout.preferredHeight: 20 }
         Label {
             Layout.fillWidth: true
             text: control.text; font.family: theme.family; font.pixelSize: 16

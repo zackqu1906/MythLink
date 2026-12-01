@@ -152,6 +152,11 @@ try {
         } else {
             & $Python -m pip install -c (Join-Path $ProjectRoot "requirements-windows.lock") -r (Join-Path $ProjectRoot "requirements-packaging.txt")
             if ($LASTEXITCODE -ne 0) { throw "Packaging dependency installation failed." }
+            $Opus = Join-Path $ProjectRoot ".runtime\opus"
+            if (-not (Test-Path -LiteralPath (Join-Path $Opus "opus.dll") -PathType Leaf) -or
+                -not (Test-Path -LiteralPath (Join-Path $Opus "COPYING.libopus") -PathType Leaf)) {
+                & (Join-Path $PSScriptRoot "install-opus-runtime.ps1")
+            }
         }
         Write-Host "Building the Windows TSF input method..."
         & (Join-Path $PSScriptRoot "windows-ime-prototype.ps1") -Action Build -Compiler $env:MYTHLINK_TSF_COMPILER | Out-Host

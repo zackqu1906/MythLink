@@ -69,6 +69,10 @@ from ring_python_sdk.core.constants import (
     LED_MODE_ON,
     LED_MODE_PULSE,
 )
+from ring_python_sdk.core.mic_recording import (
+    MicRecordingDownloadError,
+    iter_mic_recording_blocks,
+)
 from ring_python_sdk.imu import ImuProcessor
 from ring_python_sdk.imu.processor import ImuSample
 from ring_python_sdk.plots import create_imu_plot
@@ -220,15 +224,23 @@ class SensorsMixin:
         return self.mic_recording_status
 
     async def mic_recording_start(self):
-        """Start the same local Opus-to-flash recording used by button double-click."""
+        """Start the same flash recording used by button double-click."""
         return await self._mic_recording_control(start=True)
 
     async def mic_recording_stop(self):
-        """Stop the active local Opus-to-flash recording and finalize it."""
+        """Stop the active flash recording and finalize it."""
         return await self._mic_recording_control(start=False)
 
+    async def wait_mic_recording_finished(self, timeout_s: float) -> None:
+        """Wait for a persisted recording notification, or the next poll."""
+        try:
+            await asyncio.wait_for(self._mic_record_finished_event.wait(), timeout_s)
+        except TimeoutError:
+            return
+        self._mic_record_finished_event.clear()
+
     @serialized_control
-    async def mic_recording_list(self):
+    async def mic_recording_list(self, *, timeout_s: float | None = None):
         assert self.client is not None
         self._mic_record_list_event.clear()
         self.mic_recording_latest_id = None
@@ -236,7 +248,8 @@ class SensorsMixin:
         await send_mic_record_list(self.client, self.rx_uuid)
         try:
             await wait_control_reply(
-                self, self._mic_record_list_event, self.timeout_s
+                self, self._mic_record_list_event,
+                self.timeout_s if timeout_s is None else timeout_s,
             )
         except TimeoutError:
             pass
@@ -248,11 +261,15 @@ class SensorsMixin:
         recording_id: int = MIC_RECORD_ID_LATEST,
         offset: int = 0,
         max_len: int = 0,
+        *,
+        timeout_s: float | None = None,
     ):
         assert self.client is not None
         self._mic_record_read_event.clear()
         self._mic_record_read_buf = bytearray()
         self._mic_record_read_off = offset
+        self._mic_record_read_next_off = offset
+        self._mic_record_read_error = None
         self.mic_recording_last_data = None
         self.mic_recording_last_read_end = None
         await send_mic_record_read(
@@ -260,36 +277,71 @@ class SensorsMixin:
         )
         try:
             await wait_control_reply(
-                self, self._mic_record_read_event, self.timeout_s
+                self, self._mic_record_read_event,
+                self.timeout_s if timeout_s is None else timeout_s,
             )
-        except TimeoutError:
-            pass
-        return self.mic_recording_last_data, self.mic_recording_last_read_end
+        except TimeoutError as exc:
+            raise MicRecordingDownloadError(
+                f"MIC recording READ at offset {offset} timed out without READ_END"
+            ) from exc
+        if self._mic_record_read_error is not None:
+            raise MicRecordingDownloadError(self._mic_record_read_error)
+        end = self.mic_recording_last_read_end
+        if end is None or (not end.err_code and end.next_offset != self._mic_record_read_next_off):
+            raise MicRecordingDownloadError("MIC recording READ_END offset mismatch")
+        return self.mic_recording_last_data, end
 
     async def mic_recording_download(
-        self, recording_id: int = MIC_RECORD_ID_LATEST, max_len: int = 0
+        self,
+        recording_id: int = MIC_RECORD_ID_LATEST,
+        max_len: int = 0,
+        *,
+        expected_bytes: int | None = None,
+        timeout_s: float | None = None,
     ) -> bytes:
-        """Upload one complete recording as stored Opus-block bytes."""
+        """Download one complete recording, rejecting gaps and truncation."""
+        if expected_bytes is not None and expected_bytes < 0:
+            raise ValueError("expected_bytes must be non-negative")
         offset = 0
         buf = bytearray()
         resolved_id = recording_id
+        encode = None
         while True:
             data, end = await self.mic_recording_read(
-                resolved_id, offset, max_len
+                resolved_id, offset, max_len, timeout_s=timeout_s,
             )
-            if data is not None:
-                resolved_id = data.recording_id
-                if data.payload:
-                    buf.extend(data.payload)
-            if end is None:
-                break
             if end.err_code:
                 raise OSError(-end.err_code, "MIC recording upload failed")
+            if end.encode not in (1, 2) or (encode is not None and end.encode != encode):
+                raise MicRecordingDownloadError("MIC recording codec changed or is unsupported")
+            if (resolved_id != MIC_RECORD_ID_LATEST and end.recording_id != resolved_id) or (
+                data is not None and data.recording_id != end.recording_id
+            ):
+                raise MicRecordingDownloadError("MIC recording ID changed during download")
+            if data is not None:
+                buf.extend(data.payload)
+            if expected_bytes is not None and len(buf) > expected_bytes:
+                raise MicRecordingDownloadError("MIC recording exceeds the expected length")
+            if end.next_offset <= offset and not end.done:
+                raise MicRecordingDownloadError("MIC recording page made no progress")
             resolved_id = end.recording_id
+            encode = end.encode
             offset = end.next_offset
             if end.done:
                 break
-        return bytes(buf)
+        raw = bytes(buf)
+        if len(raw) != offset:
+            raise MicRecordingDownloadError("MIC recording download length mismatch")
+        if expected_bytes is not None and len(raw) != expected_bytes:
+            raise MicRecordingDownloadError(
+                f"downloaded {len(raw)} bytes, expected {expected_bytes}"
+            )
+        try:
+            for _ in iter_mic_recording_blocks(raw):
+                pass
+        except ValueError as exc:
+            raise MicRecordingDownloadError(str(exc)) from exc
+        return raw
 
     # --- imu ---
     async def imu_on(

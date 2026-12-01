@@ -86,6 +86,7 @@ def main(argv: list[str] | None = None) -> int:
         controller.browserExtensions.start()
     app.aboutToQuit.connect(controller.browserExtensions.close)
     app.aboutToQuit.connect(controller.voicePractice.cancel)
+    app.aboutToQuit.connect(controller.voiceNotes.close)
     print("[startup] controller ready")
     voice_action_hotkeys = None
     if sys.platform == "win32":
@@ -230,6 +231,7 @@ def main(argv: list[str] | None = None) -> int:
         QTimer.singleShot(150, controller.appGestures.catalog.initializeInstalledApplications)
         QTimer.singleShot(300, controller.permissionSetup.startIfNeeded)
         QTimer.singleShot(600, controller.warmLocalModel)
+        QTimer.singleShot(0, controller.voiceNotes.resume)
         QTimer.singleShot(2500, application_onboarding.start)
         QTimer.singleShot(2500, scene_notice.start)
         QTimer.singleShot(5000, controller.agent.historyRecommendations.start)

@@ -846,7 +846,15 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
         self._voiceHistorySaved.connect(self._apply_voice_history_saved)
         from .voice.clef_settings_controller import ClefSettingsController
         self._clef_connection = ClefSettingsController(self._settings, self)
+        from ..text_processing.llm import OpenAICompatibleTextProcessor
+        from .voice.voice_notes import VoiceNotesController
+        text_processor = OpenAICompatibleTextProcessor()
+        self._voice_notes = VoiceNotesController(
+            app_data_root() / "data" / "voice-notes", self._voice_note_configuration,
+            text_processor.summarize_voice_note, self,
+        )
         self._text_processing_worker = TextProcessingWorker(
+            processor=text_processor,
             intent_router=self._clef_connection.router,
             on_result=self._textProcessed.emit,
             on_routing_result=self._inputModeRouted.emit,
@@ -1230,6 +1238,10 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
     @Property(QObject, constant=True)
     def voicePractice(self) -> QObject:
         return self._voice_practice
+
+    @Property(QObject, constant=True)
+    def voiceNotes(self) -> QObject:
+        return self._voice_notes
 
     @Property(QObject, constant=True)
     def voiceTutorial(self) -> QObject:
@@ -4092,6 +4104,12 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
                     automatic_routing_provider=self._automatic_session_enabled,
                     audio_settings=audio_changes,
                     on_ring_source=lambda source: self._touchpad.sourceReady.emit(source, gesture_connection),
+                    recording_observer=self._voice_notes.accept,
+                    recording_known=self._voice_notes.knows,
+                    recording_status=lambda message: (
+                        self._voice_notes.syncStatusRequested.emit(message)
+                        if self._disconnect_event is gesture_connection else None
+                    ),
                     on_audio_configuring=lambda: self._audioConfiguring.emit(audio_changes),
                     on_audio_configured=lambda request, error: self._audioConfigured.emit(audio_changes, request, error),
                 )
@@ -4924,6 +4942,7 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
         self.dismissRingDisconnectNotice()
         self._cancel_pending_text_processing()
         self._dictation_preview.close()
+        self._voice_notes.close()
         self._text_processing_worker.close(wait=False)
         self._hotwords.close()
         self._quit_wait_ticks = 0
@@ -8847,7 +8866,6 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
         )
 
     def _practice_configuration(self):
-        from ..asr.factory import ASRBackendSettings
         from .voice.practice_controller import PracticeConfiguration
 
         audio_change = self._audio_settings_changes
@@ -8862,6 +8880,18 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
             raise ValueError(self._ring_microphone_unavailable)
         if self._runtime_active and not self._connected:
             raise ValueError("设备正在连接，请稍后再试")
+        return PracticeConfiguration(
+            source=self._audio_source, microphone=self._microphone_device,
+            shared=self._runtime_active and (self._voice_runtime_ready or self._audio_source == "ring"),
+            backend=self._asr_backend, asr=self._asr_backend_settings(),
+            llm=self._llm_settings(), bindings=self._gesture_bindings, gain_db=self._asr_gain_db,
+            hotwords=tuple(self._hotwords.store.snapshot()),
+            manual_polish_hints=self._hotwords.store.manual_polish_hints,
+        )
+
+    def _asr_backend_settings(self):
+        from ..asr.factory import ASRBackendSettings
+
         options = {}
         if self._asr_backend == "volcengine":
             options["api_key"] = self._asr_api_key.strip()
@@ -8872,16 +8902,16 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
         elif self._asr_backend == "funasr_nano":
             options = {"repo": self._funasr_repo, "final_redecode": "false",
                        "hotwords": ",".join(normalize_funasr_nano_hotwords(self._funasr_hotwords))}
-        return PracticeConfiguration(
-            source=self._audio_source, microphone=self._microphone_device,
-            shared=self._runtime_active and (self._voice_runtime_ready or self._audio_source == "ring"),
-            backend=self._asr_backend,
-            asr=ASRBackendSettings(model=self._asr_model.strip() or None, device=self._asr_device,
-                                   language=self._asr_language, options=options),
-            llm=self._llm_settings(), bindings=self._gesture_bindings, gain_db=self._asr_gain_db,
-            hotwords=tuple(self._hotwords.store.snapshot()),
-            manual_polish_hints=self._hotwords.store.manual_polish_hints,
+        return ASRBackendSettings(
+            model=self._asr_model.strip() or None, device=self._asr_device,
+            language=self._asr_language, options=options,
         )
+
+    def _voice_note_configuration(self):
+        asr = self._asr_backend_settings()
+        if self._asr_backend == "funasr_nano":
+            asr = replace(asr, options={**asr.options, "final_redecode": "true"})
+        return self._asr_backend, asr, self._llm_settings()
 
     def _llm_settings(self) -> LLMSettings:
         local_selected = self._llm_provider == LLM_PROVIDER_LOCAL

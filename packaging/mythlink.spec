@@ -65,6 +65,15 @@ datas += [
 ]
 
 binaries = []
+if platform.system() in {"Darwin", "Windows"}:
+    opus_root = project_root / ".runtime" / "opus"
+    opus = opus_root / ("lib/libopus.0.dylib" if platform.system() == "Darwin" else "opus.dll")
+    opus_license = opus_root / "COPYING.libopus"
+    if not opus.is_file() or not opus_license.is_file():
+        raise RuntimeError("Missing Opus runtime. Run the project's platform setup or build script.")
+    binaries.append((str(opus), "opus"))
+    datas.append((str(opus_license), "opus"))
+    datas += copy_metadata("opuslib")
 if platform.system() == "Darwin":
     binaries += collect_dynamic_libs('ring_mac_sdk')
     binaries += collect_dynamic_libs('onnxruntime')
