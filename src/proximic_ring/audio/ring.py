@@ -793,6 +793,7 @@ class RingAudioSource(AudioSource):
         # knowing that item on reconnect means its earlier recordings were checked.
         previous_id = completed.recording_id if completed is not None else -1
         lower_id = previous_id if previous_id < latest.recording_id else -1
+        finished = session.mic_recording_finished_items
         for recording_id in range(latest.recording_id - 1, lower_id, -1):
             try:
                 raw = await session.mic_recording_download(
@@ -802,17 +803,22 @@ class RingAudioSource(AudioSource):
                 if exc.errno == errno.ENOENT:
                     break
                 raise
-            blocks = iter_mic_recording_blocks(raw)
-            first = next(blocks, None)
-            if first is None:
-                continue
-            flags = (MIC_RECORD_FLAG_ADPCM
-                     if session.mic_recording_last_read_end.encode == MIC_ENCODE_ADPCM else 0)
-            item = MicRecordingListItem(
-                recording_id, len(raw), (1 + sum(1 for _ in blocks)) * 100,
-                first.uptime_ms, 0, flags,
-            )
+            encode = session.mic_recording_last_read_end.encode
+            item = finished.get(recording_id)
+            if item is None or item.bytes != len(raw) or item.encode != encode:
+                # Downloaded frames carry uptime only, which can reset between clips.
+                blocks = iter_mic_recording_blocks(raw)
+                first = next(blocks, None)
+                if first is None:
+                    continue
+                flags = MIC_RECORD_FLAG_ADPCM if encode == MIC_ENCODE_ADPCM else 0
+                item = MicRecordingListItem(
+                    recording_id, len(raw), (1 + sum(1 for _ in blocks)) * 100,
+                    first.uptime_ms, 0, flags,
+                )
             await asyncio.to_thread(self.recording_observer, address, item, raw, False)
+            if finished.get(recording_id) is item:
+                del finished[recording_id]
 
         if latest.bytes:
             raw = await session.mic_recording_download(
@@ -820,6 +826,8 @@ class RingAudioSource(AudioSource):
                 expected_bytes=latest.bytes, timeout_s=_RECORDING_PAGE_TIMEOUT_S,
             )
             await asyncio.to_thread(self.recording_observer, address, latest, raw, True)
+            if finished.get(latest.recording_id) == latest:
+                del finished[latest.recording_id]
 
     def _publish_battery_status(
         self,

@@ -48,6 +48,7 @@ def test_sdk_downloads_and_decodes_adpcm_recording():
         assert session._mic_record_finished_event.is_set()
         await session.wait_mic_recording_finished(0.05)
         assert not session._mic_record_finished_event.is_set()
+        assert session.mic_recording_finished_items[4].start_unix_ms == 1800000000000
         session.client.drop_second_page = True
         with pytest.raises(MicRecordingDownloadError, match="timed out"):
             await session.mic_recording_download(4, 500)
@@ -61,6 +62,8 @@ def test_sdk_downloads_and_decodes_adpcm_recording():
 def test_sync_retries_incomplete_history_before_marking_latest_known():
     raw = _adpcm_recording()
     latest = MicRecordingListItem(5, len(raw), 100, 300, 1800000000000, MIC_RECORD_FLAG_ADPCM)
+    earlier = MicRecordingListItem(3, len(raw), 100, 100, 1799999999800, MIC_RECORD_FLAG_ADPCM)
+    stale = MicRecordingListItem(4, len(raw) + 1, 100, 200, 1799999999900, MIC_RECORD_FLAG_ADPCM)
     saved = []
 
     async def run():
@@ -75,6 +78,7 @@ def test_sync_retries_incomplete_history_before_marking_latest_known():
 
         class Session:
             mic_recording_last_read_end = SimpleNamespace(encode=1)
+            mic_recording_finished_items = {3: earlier, 4: stale, 5: latest}
             failed = True
 
             async def mic_recording_download(self, recording_id, _page_size, **_kwargs):
@@ -88,11 +92,16 @@ def test_sync_retries_incomplete_history_before_marking_latest_known():
         with pytest.raises(MicRecordingDownloadError):
             await source._sync_recordings(session, "test-ring", latest, None)
         assert [(item.recording_id, head) for _, item, _, head in saved] == [(4, False)]
+        assert session.mic_recording_finished_items[3] == earlier
 
         session.failed = False
         await source._sync_recordings(session, "test-ring", latest, None)
         assert [(item.recording_id, head) for _, item, _, head in saved] == [(4, False), (3, False), (5, True)]
+        assert session.mic_recording_finished_items == {4: stale}
 
     asyncio.run(run())
     assert all(address == "test-ring" and item.encode == 1 and data == raw for address, item, data, _ in saved)
+    assert saved[0][1].start_unix_ms == 0
+    assert saved[0][1].start_uptime_ms == 150
+    assert saved[1][1] == earlier
     assert saved[-1][1] == latest

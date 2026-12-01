@@ -81,6 +81,9 @@ class RingSession(DemuxMixin, ConnectionMixin, IdentityMixin, SensorsMixin, Stat
     mic_recording_status: MicRecordingStatus | None = None
     mic_recording_latest_id: int | None = None
     mic_recording_latest_info: MicRecordingListItem | None = None
+    mic_recording_finished_items: dict[int, MicRecordingListItem] = field(
+        default_factory=dict, init=False, repr=False
+    )
     mic_recording_last_data: MicRecordingDataChunk | None = None
     mic_recording_last_read_end: MicRecordingReadEnd | None = None
     _mic_record_read_buf: bytearray = field(default_factory=bytearray, repr=False)

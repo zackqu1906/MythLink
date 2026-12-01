@@ -851,7 +851,10 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
         text_processor = OpenAICompatibleTextProcessor()
         self._voice_notes = VoiceNotesController(
             app_data_root() / "data" / "voice-notes", self._voice_note_configuration,
-            text_processor.summarize_voice_note, self,
+            text_processor.summarize_voice_note, self, play_audio=self._play_voice_file,
+        )
+        self.playingVoiceChanged.connect(
+            lambda: self._voice_notes.set_playing_path(self._playing_voice_path)
         )
         self._text_processing_worker = TextProcessingWorker(
             processor=text_processor,
@@ -4567,10 +4570,10 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
             action="clear_voice_history",
             existing_entries=len(self._voice_history_entries),
         )
-        if self._voice_player is not None:
-            self._voice_player.stop()
-        self._playing_voice_path = ""
-        self.playingVoiceChanged.emit()
+        if not self._voice_notes.playingId:
+            if self._voice_player is not None:
+                self._voice_player.stop()
+            self._apply_voice_playback_state(QMediaPlayer.PlaybackState.StoppedState)
         try:
             self._voice_history.clear()
         except BaseException as exc:
@@ -4661,17 +4664,21 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
     @Slot(str)
     def playVoiceHistory(self, audio_path: str) -> None:
         resolved = self._validated_voice_history_path(audio_path, "播放")
-        if resolved is None:
-            return
+        if resolved is not None:
+            self._play_voice_file(resolved)
+
+    def _play_voice_file(self, resolved: Path) -> None:
         player = self._ensure_voice_player()
-        if (
-            self._playing_voice_path == str(resolved)
-            and player.playbackState()
-            == QMediaPlayer.PlaybackState.PlayingState
-        ):
+        if self._playing_voice_path == str(resolved):
             player.stop()
+            self._apply_voice_playback_state(QMediaPlayer.PlaybackState.StoppedState)
             return
-        player.setSource(QUrl.fromLocalFile(str(resolved)))
+        source = QUrl.fromLocalFile(str(resolved))
+        if player.source() == source and player.error() != QMediaPlayer.Error.NoError:
+            player.setSource(QUrl())
+        player.setSource(source)
+        if player.error() != QMediaPlayer.Error.NoError:
+            return
         self._playing_voice_path = str(resolved)
         self.playingVoiceChanged.emit()
         player.play()
@@ -4804,9 +4811,11 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
     def _apply_voice_playback_error(self, error, error_string: str = "") -> None:
         if error == QMediaPlayer.Error.NoError:
             return
-        player_error = self._voice_player.errorString() if self._voice_player else ""
-        detail = str(error_string or player_error).strip()
-        self._append_log(f"语音记录播放失败：{detail or error}")
+        if self._voice_player is not None:
+            self._voice_notes.playback_failed(self._voice_player.source().toLocalFile())
+            error_string = error_string or self._voice_player.errorString()
+        self._apply_voice_playback_state(QMediaPlayer.PlaybackState.StoppedState)
+        self._append_log(f"录音播放失败：{error_string or error}")
 
     @Slot()
     def clearLog(self) -> None:

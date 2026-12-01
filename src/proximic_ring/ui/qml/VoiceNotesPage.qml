@@ -60,6 +60,9 @@ ColumnLayout {
             objectName: "voiceNotesEntry"
             required property var modelData
             readonly property bool expanded: page.expandedId === modelData.id
+            readonly property bool playing: page.notes && page.notes.playingId === modelData.id
+            readonly property string playbackError: page.notes && page.notes.playbackErrorId === modelData.id
+                ? page.notes.playbackError : ""
             width: list.width
             height: content.implicitHeight + 40
             radius: 12; color: theme.surface; border.color: theme.line
@@ -74,10 +77,27 @@ ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 12
                     Label {
+                        id: metadata
+                        objectName: "voiceNotesMetadata"
                         Layout.fillWidth: true
                         text: [entry.modelData.recordedAt, entry.modelData.duration].filter(Boolean).join(" · ")
                         color: theme.muted; font.family: theme.family; font.pixelSize: 14
-                        elide: Text.ElideRight
+                        textFormat: Text.PlainText; elide: Text.ElideRight
+                        HoverHandler { id: metadataHover }
+                        ToolTip.visible: metadataHover.hovered && metadata.truncated
+                        ToolTip.text: metadata.text
+                    }
+                    FigmaAction {
+                        objectName: "voiceNotesPlayButton"
+                        visible: !!entry.modelData.audioAvailable
+                        text: entry.playing ? "停止" : "播放"
+                        quiet: true
+                        implicitHeight: 28; leftPadding: 8; rightPadding: 8
+                        Accessible.name: entry.playing ? "停止播放" : "播放录音"
+                        ToolTip.visible: hovered && !pressed
+                        ToolTip.delay: 500
+                        ToolTip.text: Accessible.name
+                        onClicked: page.notes.playRecording(entry.modelData.id)
                     }
                     FigmaAction {
                         objectName: "voiceNotesTranscriptButton"
@@ -118,10 +138,11 @@ ColumnLayout {
                 }
 
                 Label {
+                    objectName: "voiceNotesEntryStatus"
                     Layout.fillWidth: true
                     visible: !!text
-                    text: entry.modelData.error || entry.modelData.status || ""
-                    color: entry.modelData.error ? theme.warning : theme.muted
+                    text: [entry.playbackError, entry.modelData.error || entry.modelData.status].filter(Boolean).join("\n")
+                    color: entry.playbackError || entry.modelData.error ? theme.warning : theme.muted
                     font.family: theme.family; font.pixelSize: 13
                     textFormat: Text.PlainText; wrapMode: Text.Wrap
                 }

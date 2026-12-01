@@ -18,14 +18,16 @@ class VoiceNotesController(QObject):
     changed = Signal()
     syncStatusChanged = Signal()
     syncStatusRequested = Signal(str)
+    playbackChanged = Signal()
     _imported = Signal(str)
     _progressed = Signal(str, bool)
 
-    def __init__(self, root: Path, settings, summarize, parent=None):
+    def __init__(self, root: Path, settings, summarize, parent=None, *, play_audio=None):
         super().__init__(parent)
-        self._root = root
+        self._root = root.resolve()
         self._settings = settings
         self._summarize = summarize
+        self._play_audio = play_audio
         self._lock = threading.Lock()
         self._notes = {}
         self._known = set()
@@ -34,6 +36,9 @@ class VoiceNotesController(QObject):
         self._closed = threading.Event()
         self._worker = None
         self._sync_status = ""
+        self._playing_id = ""
+        self._playback_error_id = ""
+        self._playback_error = ""
         for path in root.glob("*/note.json"):
             try:
                 note = json.loads(path.read_text(encoding="utf-8"))
@@ -82,11 +87,12 @@ class VoiceNotesController(QObject):
         with self._lock:
             previous = self._notes.get(note_id)
             if previous is not None:
-                if catalogue_head and not previous["catalogue_head"]:
+                if ((catalogue_head and not previous["catalogue_head"])
+                        or (item.start_unix_ms and not previous["recorded_ms"])):
                     updated = {
-                        **previous, "recorded_ms": item.start_unix_ms,
+                        **previous, "recorded_ms": item.start_unix_ms or previous["recorded_ms"],
                         "uptime_ms": item.start_uptime_ms, "duration_ms": item.duration_ms,
-                        "catalogue_head": True,
+                        "catalogue_head": catalogue_head or previous["catalogue_head"],
                     }
                     self._save_note(updated)
                     if not self._closed.is_set():
@@ -103,9 +109,12 @@ class VoiceNotesController(QObject):
 
     def _save_note(self, note):
         previous = self._notes.get(note["id"])
-        if previous is not None and previous["catalogue_head"] and not note["catalogue_head"]:
-            note.update(recorded_ms=previous["recorded_ms"], uptime_ms=previous["uptime_ms"],
-                        duration_ms=previous["duration_ms"], catalogue_head=True)
+        if previous is not None:
+            if ((previous["recorded_ms"] and not note["recorded_ms"])
+                    or (previous["catalogue_head"] and not note["catalogue_head"] and not note["recorded_ms"])):
+                note.update(recorded_ms=previous["recorded_ms"], uptime_ms=previous["uptime_ms"],
+                            duration_ms=previous["duration_ms"])
+            note["catalogue_head"] = previous["catalogue_head"] or note["catalogue_head"]
         path = self._root / note["id"] / "note.json"
         temporary = path.with_suffix(".json.tmp")
         temporary.write_text(json.dumps(note, ensure_ascii=False), encoding="utf-8")
@@ -129,10 +138,12 @@ class VoiceNotesController(QObject):
         rows = []
         for _, _, note in sorted(ranked, key=lambda item: item[:2], reverse=True):
             note_id = note["id"]
-            try:
-                recorded_at = datetime.fromtimestamp(note["recorded_ms"] / 1000).strftime("%m-%d %H:%M") if note["recorded_ms"] else ""
-            except (OSError, ValueError, OverflowError):
-                recorded_at = ""
+            recorded_at = ""
+            if note["recorded_ms"] > 0:
+                try:
+                    recorded_at = datetime.fromtimestamp(note["recorded_ms"] / 1000).strftime("%Y-%m-%d %H:%M:%S")
+                except (OSError, ValueError, OverflowError):
+                    pass
             seconds = round(note["duration_ms"] / 1000)
             status = ""
             if note_id in self._queued:
@@ -145,12 +156,68 @@ class VoiceNotesController(QObject):
                 "id": note_id,
                 "recordedAt": recorded_at or f"录音 #{note['recording_id'] + 1}",
                 "duration": f"{seconds // 60}:{seconds % 60:02d}",
+                "audioAvailable": self._audio_path(note_id).is_file(),
                 "summary": note["summary"],
                 "transcript": note["transcript"],
                 "status": status,
                 "error": "" if note_id in self._queued else note["error"],
             })
         return rows
+
+    def _audio_path(self, note_id):
+        return self._root / note_id / "recording.wav"
+
+    def _note_for_audio_path(self, audio_path):
+        if not audio_path:
+            return ""
+        path = Path(audio_path)
+        note_id = path.parent.name
+        with self._lock:
+            return note_id if note_id in self._notes and path == self._audio_path(note_id) else ""
+
+    @Property(str, notify=playbackChanged)
+    def playingId(self):
+        return self._playing_id
+
+    @Property(str, notify=playbackChanged)
+    def playbackErrorId(self):
+        return self._playback_error_id
+
+    @Property(str, notify=playbackChanged)
+    def playbackError(self):
+        return self._playback_error
+
+    @Slot(str)
+    def playRecording(self, note_id):
+        if not note_id or self._play_audio is None:
+            return
+        path = self._audio_path(note_id)
+        if self._note_for_audio_path(str(path)) != note_id:
+            return
+        self._set_playback_error("", "")
+        try:
+            if path.resolve(strict=True) != path or not path.is_file():
+                raise ValueError("invalid recording path")
+        except (OSError, RuntimeError, ValueError):
+            self._set_playback_error(note_id, "录音文件无法读取")
+            return
+        self._play_audio(path)
+
+    def set_playing_path(self, audio_path):
+        note_id = self._note_for_audio_path(audio_path)
+        if note_id != self._playing_id:
+            self._playing_id = note_id
+            self.playbackChanged.emit()
+
+    def playback_failed(self, audio_path):
+        note_id = self._note_for_audio_path(audio_path)
+        if note_id:
+            self._set_playback_error(note_id, "录音播放失败，请重试")
+
+    def _set_playback_error(self, note_id, message):
+        if (note_id, message) != (self._playback_error_id, self._playback_error):
+            self._playback_error_id, self._playback_error = note_id, message
+            self.playbackChanged.emit()
 
     @Property(str, notify=syncStatusChanged)
     def statusMessage(self):
@@ -232,6 +299,9 @@ class VoiceNotesController(QObject):
             error = "录音解码失败，请重试"
             try:
                 audio_path = self._export_audio(note)
+                if self._closed.is_set():
+                    return
+                self._progressed.emit(note_id, False)
                 error = "转写失败，请检查语音识别设置后重试"
                 note["transcript"] = self._transcribe(audio_path, backend_name, asr_settings)
             except Exception as exc:
@@ -258,8 +328,8 @@ class VoiceNotesController(QObject):
     def _export_audio(self, note):
         from ring_python_sdk.audio.recording import iter_mic_recording_pcm
 
-        folder = self._root / note["id"]
-        target = folder / "recording.wav"
+        target = self._audio_path(note["id"])
+        folder = target.parent
         if target.is_file():
             return target
         raw = (folder / "recording.bin").read_bytes()

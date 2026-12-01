@@ -83,6 +83,8 @@ from ring_python_sdk.imu.calibration import (
 
 from ring_python_sdk.public_protocol import parse_quaternions
 
+_MIC_RECORD_FINISHED_CACHE_SIZE = 32
+
 
 class DemuxMixin:
     def _demux(self, sender: int, data: bytearray) -> None:
@@ -107,7 +109,12 @@ class DemuxMixin:
             and len(data) >= 2
             and data[1] == SUBCMD_MIC_RECORD_FINISHED
         ):
-            if parse_mic_record_finished(data) is not None:
+            item = parse_mic_record_finished(data)
+            if item is not None:
+                items = self.mic_recording_finished_items
+                items[item.recording_id] = item
+                if len(items) > _MIC_RECORD_FINISHED_CACHE_SIZE:
+                    del items[next(iter(items))]
                 self._mic_record_finished_event.set()
         elif (
             cmd == CMD_MIC
