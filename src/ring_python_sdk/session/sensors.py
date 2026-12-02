@@ -354,6 +354,7 @@ class SensorsMixin:
         encode_mode: int = IMU_ENCODE_RAW,
         lp: bool = False,
         *,
+        record: bool = True,
         on_sample: Callable[[ImuSample], None] | None = None,
     ) -> None:
         assert self.client is not None
@@ -366,7 +367,7 @@ class SensorsMixin:
             raise RuntimeError("Stop quaternion/touchpad capture before starting raw IMU")
         if lp and encode_mode != IMU_ENCODE_RAW:
             raise ValueError("IMU LP mode only supports encode_mode=raw")
-        path = self._seg_path("imu", DEFAULT_IMU_OUTPUT)
+        path = self._seg_path("imu", DEFAULT_IMU_OUTPUT) if record else None
         encode_name = imu_encode_name(encode_mode)
         if self.imu_plot_enabled and self.imu_plot is None:
             self.imu_plot = create_imu_plot(
@@ -408,7 +409,7 @@ class SensorsMixin:
         finally:
             self._imu_starting = False
         mode_tag = f"{encode_name}+lp" if lp else encode_name
-        print(f"imu capturing ({mode_tag}) -> {path}")
+        print(f"imu capturing ({mode_tag})" + (f" -> {path}" if path is not None else ""))
 
     async def imu_off(self) -> None:
         assert self.client is not None

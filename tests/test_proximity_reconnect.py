@@ -183,7 +183,7 @@ def test_manual_disconnect_stops_both_clients_until_confirmed_reconnect(controll
     assert p.enabled and p.savedCalibration == saved
     assert p._settings.value("proximity/enabled", type=bool)
     before = list(old.writes)
-    old.send(dict(event="prepare_lock"))
+    old.send(dict(event="lock_trigger"))
     old.finished.emit(0, 0)
     p._start_monitor()
     p.startCalibration()
@@ -204,35 +204,12 @@ def test_unexpected_disconnect_keeps_monitor_but_rejects_late_lock(controller):
     c = controller; p = c._proximity; helper = p._process
     c._runtime_active = True
     c._apply_runtime_connected()
-    pauses = []
-    p.lockPreparing.connect(lambda: pauses.append(True))
     c._apply_runtime_disconnected()
     assert p._process is helper and not helper.killed
     assert helper.writes[-1] == b"host-connected 0\n"
-    helper.send(dict(event="prepare_lock"))
-    assert not pauses and helper.writes[-1] == b"lock-cancel\n"
-    assert b"lock-ready\n" not in helper.writes and not p.gestures_blocked
-
-
-@pytest.mark.parametrize("disconnect_during_pause", [False, True])
-def test_lock_handshake_rechecks_live_connection(controller, disconnect_during_pause):
-    c = controller; p = c._proximity; helper = p._process
-    c._runtime_active = True
-    c._apply_runtime_connected()
-    if disconnect_during_pause:
-        p.lockPreparing.connect(c._apply_runtime_disconnected)
-    helper.send(dict(event="prepare_lock"))
-    assert helper.writes[-1] == (b"lock-cancel\n" if disconnect_during_pause else b"lock-ready\n")
-
-
-def test_runtime_stop_event_vetoes_lock_before_ui_disconnect_callback(controller):
-    c = controller; p = c._proximity; helper = p._process
-    c._runtime_active = True
-    c._apply_runtime_connected()
-    c._disconnect_event.set()
-    assert c._connected and not c.proximity_lock_connected
-    helper.send(dict(event="prepare_lock"))
-    assert helper.writes[-1] == b"lock-cancel\n" and b"lock-ready\n" not in helper.writes
+    old_worker = object()
+    p._send_walk_score(old_worker, 1000, 0.99, 1000)
+    assert helper.writes[-1] == b"host-connected 0\n"
 
 
 def test_return_restarts_runtime_preserves_monitor_and_accepts_new_snap_once(controller, monkeypatch):
@@ -285,3 +262,43 @@ def test_return_restarts_runtime_preserves_monitor_and_accepts_new_snap_once(con
         if worker is not None:
             worker.join(3)
         QCoreApplication.processEvents()
+
+
+def test_walk_scores_use_only_current_monitor_and_source(controller):
+    import struct
+    import time
+    from PySide6.QtCore import QCoreApplication
+
+    c = controller
+    c._runtime_active = True
+    c._apply_runtime_connected()
+    proximity = c._proximity
+    source = SimpleNamespace(ring_family="Ringo", walk_observer=None)
+    proc = proximity._process
+    connection = c._disconnect_event
+    proximity.attach_walk_source(source, connection)
+    assert source.walk_observer is None
+    proc.send(dict(event="walk_epoch", epoch="current"))
+    worker = proximity._walk_worker
+    assert worker and source.walk_observer
+    # Exercise BLE callback -> inference thread -> Qt -> native command at 50 Hz.
+    started = time.monotonic()
+    seq = 0
+    while time.monotonic() - started < 9:
+        packet = struct.pack("<BBHBI", 33, 2, seq, 10, seq * 200) + bytes(60)
+        source.walk_observer(packet, time.monotonic_ns() // 1_000_000)
+        seq += 1
+        time.sleep(.2)
+        QCoreApplication.processEvents()
+        scored = [w.split() for w in proc.writes if w.startswith(b"walk current ") and float(w.split()[-1]) >= 0]
+        if scored:
+            break
+    assert scored and seq >= 25
+    _, _, received, end, score = scored[0]
+    assert 0 <= int(received) - int(end) < 200 and 0 <= float(score) <= 1
+    proc.send(dict(event="walk_epoch", epoch=""))
+    before = list(proc.writes)
+    now = time.monotonic_ns() // 1_000_000
+    worker.deliver(worker, now, 1.0, now)
+    QCoreApplication.processEvents()
+    assert proc.writes == before and source.walk_observer is None

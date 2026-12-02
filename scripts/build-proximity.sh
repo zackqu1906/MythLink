@@ -34,7 +34,7 @@ xcrun swiftc -swift-version 5 -O -target "$(uname -m)-apple-macosx$DEPLOYMENT_TA
   -framework AppKit -framework CoreBluetooth -framework Security -framework OpenDirectory -framework IOKit \
   "$TASK_ROOT/native/ProxiMicPresence/Policy.swift" "$TASK_ROOT/native/ProxiMicPresence/Calibration.swift" \
   "$TASK_ROOT/native/ProxiMicPresence/UnlockSecret.swift" \
-  "$TASK_ROOT/native/ProxiMicPresence/ReturnWakePolicy.swift" \
+  "$TASK_ROOT/native/ProxiMicPresence/WalkSignal.swift" \
   "$TASK_ROOT/native/ProxiMicPresence/main.swift" \
   -o "$STAGED_APP/Contents/MacOS/ProxiMicPresence"
 cp "$TASK_ROOT/native/ProxiMicPresence/Info.plist" "$STAGED_APP/Contents/Info.plist"

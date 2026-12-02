@@ -4,11 +4,6 @@ import Foundation
 struct ProximityCalibration {
     static let duration = 10.0
     static let minimumSamples = 10
-    struct Result: Equatable {
-        var lockRSSI: Double
-        var unlockRSSI: Double
-        var baseline: Double
-    }
     private(set) var baseline: Double?
     private(set) var readings: [Double] = []
     private(set) var startedAt: Double?
@@ -40,10 +35,8 @@ struct ProximityCalibration {
         baseline = samples % 2 == 0 ? (sorted[middle - 1] + sorted[middle]) / 2 : sorted[middle]
         return true
     }
-    func thresholds() -> Result? {
-        guard let baseline else { return nil }
-        return Result(lockRSSI: baseline - 8, unlockRSSI: baseline - 4, baseline: baseline)
-    }
+    var nearThreshold: Double? { baseline.map { $0 - 6 } }
+
 }
 
 /// A capture over an existing RSSI stream. Completion waits for the host to
@@ -80,7 +73,6 @@ struct LiveCalibrationSession {
 }
 
 /// Collect RSSI callbacks covered by a fresh, explicitly enabled activity.
-/// A short interaction can recalibrate; independent activity protection needs no capture.
 struct ActivityCalibration {
     enum Source: String, CaseIterable {
         case keyboardMouse, gestures, voice
@@ -100,10 +92,7 @@ struct ActivityCalibration {
         let rssi: Double
         let sources: [Source]
     }
-    // Learning needs fresher evidence than the independent anti-lock lease:
-    // the wearer may leave immediately after the last operation.
     static let evidenceLifetime = 3.0
-    static let lockProtectionLifetime = 10.0
     static let minimumSamples = 5
     static let minimumDuration = 2.0
     static let window = 120.0
@@ -118,7 +107,7 @@ struct ActivityCalibration {
     mutating func configure(mask: Int, revision: Int, now: Double) {
         guard (0...7).contains(mask), revision >= self.revision else { return }
         // Saving an automatic baseline echoes the same options back from the
-        // host. That acknowledgement must not erase the current activity lease.
+        // host. Keep collecting through the acknowledgement.
         guard mask != self.mask || revision != self.revision else { return }
         self.mask = mask; self.revision = revision
         reset(now: now)
@@ -128,22 +117,14 @@ struct ActivityCalibration {
     }
     mutating func activity(_ source: Source, at: Double, now: Double) {
         guard mask & source.bit != 0, at.isFinite, now.isFinite,
-              at >= resetAt, at <= now, now - at < Self.lockProtectionLifetime else { return }
+              at >= resetAt, at <= now, now - at < Self.evidenceLifetime else { return }
         evidence[source] = max(evidence[source] ?? -Double.infinity, at)
     }
-    private func sources(now: Double, lifetime: Double) -> [Source] {
+    func activeSources(now: Double) -> [Source] {
         Source.allCases.filter { source in
             guard mask & source.bit != 0, let at = evidence[source] else { return false }
-            return at <= now && now - at < lifetime
+            return at <= now && now - at < Self.evidenceLifetime
         }
-    }
-    func activeSources(now: Double) -> [Source] {
-        sources(now: now, lifetime: Self.evidenceLifetime)
-    }
-    func preventsLock(now: Double, localIdle: Double) -> Bool {
-        // Keyboard/mouse protection is independent of automatic calibration switches.
-        (localIdle.isFinite && localIdle >= 0 && localIdle < Self.lockProtectionLifetime)
-        || !sources(now: now, lifetime: Self.lockProtectionLifetime).isEmpty
     }
     mutating func expire(now: Double) {
         readings.removeAll { now - $0.at > Self.window || $0.at > now }

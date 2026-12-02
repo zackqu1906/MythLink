@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 from ring_python_sdk.core.battery_status import format_battery, parse_battery_status
 from ring_python_sdk.core.temperature import parse_temperature_status
 from ring_python_sdk.core.time_sync import format_time_status, parse_time_status
@@ -87,7 +89,7 @@ _MIC_RECORD_FINISHED_CACHE_SIZE = 32
 
 
 class DemuxMixin:
-    def _demux(self, sender: int, data: bytearray) -> None:
+    def _demux(self, sender: int, data: bytearray, *, received_ns=None) -> None:
         if len(data) < 1:
             return
         cmd = data[0]
@@ -197,6 +199,10 @@ class DemuxMixin:
                     except Exception as exc:
                         self.emit_live(f"quaternion callback failed: {exc}")
         elif cmd == CMD_IMU and self.imu is not None:
+            observer = getattr(self, "on_walk_packet", None)
+            if (observer and data[:2] == b"\x21\x02" and self.imu.accel_fs_g == 16
+                    and self.imu.encode_mode == "raw"):
+                observer(bytes(data), (received_ns if received_ns is not None else time.monotonic_ns()) // 1_000_000)
             before = self.imu.stats.sample_count
             self.imu.handle_notification(sender, data)
             delta = self.imu.stats.sample_count - before

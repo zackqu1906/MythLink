@@ -151,3 +151,36 @@ def test_micless_r1_connects_with_ring_audio_selected_and_accepts_computer_audio
         finally:
             stop.set()
             runtime.result(timeout=8)
+
+
+def test_walk_imu_uses_ble_worker_clock_and_yields_to_touchpad(monkeypatch, tmp_path):
+    from process_sdk_fakes import WalkClient
+    from proximic_ring.audio.ring import RingAudioSource
+    from ring_python_sdk import RingSession
+    from ring_python_sdk.process import ProcessTransport
+
+    original = ProcessTransport.__init__
+    def transport(self, session, target, **kwargs):
+        session._process_model_factory = Model
+        original(self, session, target, client_factory=WalkClient)
+    async def sync_time(*args, **kwargs):
+        pass
+    monkeypatch.setattr(ProcessTransport, "__init__", transport)
+    monkeypatch.setattr(RingSession, "sync_time", sync_time)
+    source = RingAudioSource(device=SimpleNamespace(name="Ringo test", address="offline"),
+                             data_root=tmp_path, audio_enabled=False)
+    packets = Queue()
+    source.walk_observer = lambda packet, stamp: packets.put((packet, stamp))
+    try:
+        source.start_stream()
+        for first in (True, False):
+            packet, stamp = packets.get(timeout=4)
+            assert packet[:2] == b"\x21\x02"
+            assert 0 <= time.monotonic() * 1000 - stamp < 1500
+            if first:
+                source.start_touchpad(protocol="raw2", on_event=lambda _: None, duration_s=None).result(5)
+                assert source.touchpad_active and not source._walk_owns_imu
+                source.stop_touchpad().result(5)
+        assert not list(tmp_path.rglob("*imu*.csv"))
+    finally:
+        source.close()

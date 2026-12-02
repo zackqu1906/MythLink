@@ -472,7 +472,7 @@ def test_lock_and_exit_stop_pointer_without_restarting_recognition(inline_ui):
     tp.start(); QTest.qWait(20)
     source.future.set_result(None); QTest.qWait(20)
     output = tp._run.output
-    c.proximity.lockPreparing.emit()
+    c.proximity.lockTriggered.emit()
     assert output.stopped
     QTest.qWait(20)
     assert source.stops == 1 and not tp.active

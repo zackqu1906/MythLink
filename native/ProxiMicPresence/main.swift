@@ -98,9 +98,13 @@ final class Monitor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     var policy: PresencePolicy
     var calibration: ProximityCalibration
     var activityCalibration = ActivityCalibration()
-    var returnWake = ReturnWakePolicy()
-    var returnDisplay = ReturnDisplayGate()
-    var returnConfirmedAt: Double?
+    var walk = WalkSignal()
+    var walkEpoch = ""
+    var walkSince = 0
+    var lastDecision = 0
+    var lastWalkBlock = ""
+    var lastWalkReport = -100.0
+    var smoothedRSSI: Double?
     let unlockSecret = UnlockSecret()
     var unlockToken = ""
     var hostGestureReady = false
@@ -123,16 +127,15 @@ final class Monitor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     var lastPermission = -10.0
     var permission = false
     var error = ""
-    var awaitingHost: Double?
     var lastLock: Bool?
     var lastReportAt = -100.0
-    var lastCountdownSeconds = 0
     var lastSignalTrace = ""
     var connectedSince: Double?
     var rssiSamples = 0
     var lastRawRSSI: Double?
     var lastRSSIAt: Double?
     var lastRSSIRequestAt = -100.0
+    var rssiInFlight = false
     var awakeAssertion: IOPMAssertionID = 0
     var displayActivityAssertion: IOPMAssertionID = 0
     var observers: [NSObjectProtocol] = []
@@ -140,12 +143,6 @@ final class Monitor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
     /// Recent local input is the only cheap evidence that the wearer is sitting
     /// at this Mac rather than walking around with the link still up.
-    func idleSeconds() -> Double {
-        let anyInput = CGEventType(rawValue: ~0)!
-        return [CGEventSourceStateID.hidSystemState, .combinedSessionState]
-            .map { CGEventSource.secondsSinceLastEventType($0, eventType: anyInput) }
-            .filter { $0.isFinite && $0 >= 0 }.min() ?? .infinity
-    }
     func keyboardMouseIdleSeconds() -> Double {
         let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .mouseMoved,
             .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
@@ -156,17 +153,11 @@ final class Monitor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         }
             .filter { $0.isFinite && $0 >= 0 }.min() ?? .infinity
     }
-    var canTrackActivity: Bool {
-        !calibrating && !observing && awake && permission && !policy.failed
+    var canLearnFromActivity: Bool {
+        !calibrating && !observing && awake && permission && !policy.failed && !policy.lockPending
         && central.state == .poweredOn && peripheral?.state == .connected
         && lockingConnectionReady && lockedSession() == false
         && calibration.qualified
-    }
-    var canLearnFromActivity: Bool {
-        canTrackActivity && !policy.lockPending && awaitingHost == nil
-    }
-    var locallyActive: Bool {
-        activityCalibration.preventsLock(now: now, localIdle: idleSeconds())
     }
     init(target: UUID, policy: PresencePolicy, observing: Bool = false,
          calibrating: Bool = false, baseline: Double? = nil) {
@@ -174,7 +165,6 @@ final class Monitor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         self.calibrationOnly = calibrating
         self.calibration = ProximityCalibration(baseline: baseline)
         self.policy.thresholdsReady = self.calibration.qualified
-        self.policy.setLockingEnabled(observing)
         super.init()
         // Keep BLE monitoring alive while the display is off. Closing the lid or
         // explicitly sleeping still suspends the Mac; process exit releases this assertion.
@@ -186,13 +176,13 @@ final class Monitor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         let notifications = NSWorkspace.shared.notificationCenter
         observers.append(notifications.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             if self?.calibrating == true { self?.calibrationFailed("电脑已睡眠，校准未保存，请重新校准") }
-            self?.awake = false; self?.policy.suspend(); self?.awaitingHost = nil
-            self?.returnWake.reset(); self?.lastRSSIAt = nil
+            self?.awake = false; self?.resetWalk(reason: "system_sleep")
+            self?.lastRSSIAt = nil
             self?.activityCalibration.reset(now: self?.now ?? 0)
             self?.invalidateHostGesture()
         })
         observers.append(notifications.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.awake = true; self?.connectedSince = nil; self?.policy.disconnected(now: self?.now ?? 0)
+            self?.awake = true; self?.connectedSince = nil; self?.resetWalk()
         })
         if !observing || calibrating { FileHandle.standardInput.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
@@ -216,10 +206,9 @@ final class Monitor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
             } else if fields.count == 2 && fields[0] == "calibration-cancel", fields[1] == liveCalibration.identifier {
                 finishLiveCalibration(result: "cancelled")
             } else if fields.count == 2 && fields[0] == "calibration-accept",
-                      let captured = liveCalibration.result(for: fields[1]), let levels = captured.thresholds() {
+                      let captured = liveCalibration.result(for: fields[1]), captured.qualified {
                 calibration = captured
                 policy.thresholdsReady = true
-                policy.setThresholds(lock: levels.lockRSSI, unlock: levels.unlockRSSI)
                 finishLiveCalibration(result: "saved")
             } else if fields.count == 4 && fields[0] == "baseline-options", !liveCalibration.active,
                let revision = Int(fields[1]), revision >= activityCalibration.revision,
@@ -230,27 +219,20 @@ final class Monitor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
                 // an older options revision that the host has already rejected.
                 if calibration.baseline != savedBaseline {
                     calibration = ProximityCalibration(baseline: savedBaseline)
-                    if let levels = calibration.thresholds() {
-                        policy.setThresholds(lock: levels.lockRSSI, unlock: levels.unlockRSSI)
-                    }
-                    policy.invalidateSignal(); returnWake.reset()
                 }
                 lastReportAt = -100
             } else if fields.count == 3 && fields[0] == "baseline-activity",
                       Int(fields[1]) == activityCalibration.revision,
                       let source = ActivityCalibration.Source(rawValue: fields[2]), source != .keyboardMouse,
-                      canTrackActivity {
+                      canLearnFromActivity {
                 activityCalibration.activity(source, at: now, now: now)
-                if locallyActive {
-                    awaitingHost = nil; policy.cancelLockRequest(); lastReportAt = -100
-                }
             } else if line == "host-connected 1" || line == "host-connected 0" {
                 hostConnection.update(connected: line.hasSuffix("1"), now: now)
                 refreshLockingAvailability()
-            } else if line == "lock-cancel" {
-                awaitingHost = nil; policy.cancelLockRequest()
-            } else if line == "lock-ready" { hostReady() }
-            else if line == "gesture-ready 1" || line == "gesture-ready 0" {
+            } else if fields.count == 5 && fields[0] == "walk" && !walkEpoch.isEmpty && fields[1] == walkEpoch,
+                      let time = Int(fields[2]), let end = Int(fields[3]), let score = Double(fields[4]) {
+                receiveScore(at: time, end: end, score: score)
+            } else if line == "gesture-ready 1" || line == "gesture-ready 0" {
                 let ready = line.hasSuffix("1")
                 let changed = ready != hostGestureReady
                 hostGestureReady = ready; lastHostGestureState = now
@@ -287,10 +269,21 @@ final class Monitor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     var lockingConnectionReady: Bool {
         peripheral?.state == .connected && (observing || hostConnection.isConnected(now: now))
     }
+    func resetWalk(reason: String = "monitor_reset") {
+        if var fields = walk.bandEnd(at: Int(now * 1000), reason: reason) {
+            fields["event"] = "walk_decision"; emit(fields)
+        }
+        if !walkEpoch.isEmpty { emit(["event": "walk_epoch", "epoch": ""]) }
+        walkEpoch = ""; lastDecision = 0; lastWalkBlock = ""; walk.reset()
+    }
     func refreshLockingAvailability() {
-        if peripheral?.state != .connected { policy.disconnected(now: now) }
-        policy.setLockingEnabled(lockingConnectionReady)
-        if !lockingConnectionReady { awaitingHost = nil }
+        policy.lockingEnabled = lockingConnectionReady
+        let available = lockingConnectionReady && awake && !calibrating && !observing && !policy.failed
+        if available && walkEpoch.isEmpty {
+            walkEpoch = UUID().uuidString.lowercased()
+            walkSince = Int(now * 1000)
+            emit(["event": "walk_epoch", "epoch": walkEpoch])
+        } else if !available && !walkEpoch.isEmpty { resetWalk(reason: "monitor_unavailable") }
     }
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         if central.state == .poweredOn { error = ""; discover() }
@@ -298,8 +291,8 @@ final class Monitor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
             if calibrating && central.state != .unknown && central.state != .resetting {
                 calibrationFailed("蓝牙未就绪，校准未保存")
             }
-            peripheral = nil; policy.disconnected(now: now); refreshLockingAvailability()
-            returnWake.reset(); lastRSSIAt = nil
+            peripheral = nil; refreshLockingAvailability()
+            resetWalk(); lastRSSIAt = nil
             activityCalibration.reset(now: now)
             invalidateHostGesture()
             error = central.state == .unauthorized ? "请在系统设置允许距离锁屏组件使用蓝牙" : "蓝牙未就绪，距离监测已暂停"
@@ -329,51 +322,45 @@ final class Monitor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     }
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         connectedSince = now
-        awaitingHost = nil
         activityCalibration.reset(now: now)
         invalidateHostGesture()
-        returnWake.connectionChanged()
-        policy.disconnected(now: now)
-        rssiSamples = 0; lastRawRSSI = nil; lastRSSIAt = nil; lastRSSIRequestAt = -100
+        resetWalk(); smoothedRSSI = nil
+        rssiSamples = 0; lastRawRSSI = nil; lastRSSIAt = nil; lastRSSIRequestAt = -100; rssiInFlight = false
         if calibrationOnly { calibration.begin(now: now) }
         peripheral.delegate = self
         tick() // Request the first RSSI without waiting for the periodic timer.
     }
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         if calibrating { calibrationFailed("连接失败，校准未保存，请重新校准") }
-        self.peripheral = nil; connectedSince = nil; lastRSSIAt = nil; policy.disconnected(now: now)
+        self.peripheral = nil; connectedSince = nil; lastRSSIAt = nil
         refreshLockingAvailability()
         activityCalibration.reset(now: now)
     }
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         if calibrating { calibrationFailed("校准期间戒指断连，原校准数据已保留") }
-        returnWake.connectionChanged()
+        resetWalk(reason: "disconnected"); smoothedRSSI = nil
         activityCalibration.reset(now: now)
         invalidateHostGesture()
-        self.peripheral = nil; connectedSince = nil; lastRSSIAt = nil; policy.disconnected(now: now)
+        self.peripheral = nil; connectedSince = nil; lastRSSIAt = nil
         refreshLockingAvailability()
         discover() // Queue the OS reconnect immediately; do not wait for the next scan interval.
     }
     func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
         guard peripheral === self.peripheral, peripheral.state == .connected else { return }
+        rssiInFlight = false
         let value = RSSI.doubleValue
-        guard error == nil, value.isFinite, (-100 ... -20).contains(value) else {
-            lastRSSIAt = nil; policy.invalidateSignal(); returnWake.invalidateSignal(); return
+        guard error == nil, value.isFinite, (-110..<0).contains(value) else {
+            lastRSSIAt = nil; smoothedRSSI = nil; walk.invalidateRSSI(); return
         }
         rssiSamples += 1; lastRawRSSI = value
         let sampleTime = now
         let previousSampleTime = lastRSSIAt
         lastRSSIAt = sampleTime
-        if canTrackActivity {
+        if canLearnFromActivity {
             let idle = keyboardMouseIdleSeconds()
             activityCalibration.activity(.keyboardMouse, at: sampleTime - idle, now: sampleTime)
-            if canLearnFromActivity,
-               let capture = activityCalibration.observe(value, now: sampleTime, eligible: true) {
+            if let capture = activityCalibration.observe(value, now: sampleTime, eligible: true) {
                 calibration = ProximityCalibration(baseline: capture.baseline)
-                if let thresholds = calibration.thresholds() {
-                    policy.setThresholds(lock: thresholds.lockRSSI, unlock: thresholds.unlockRSSI)
-                }
-                policy.invalidateSignal(); returnWake.reset()
                 lastReportAt = -100
                 emit(["event": "baseline_updated", "device": target.uuidString.lowercased(),
                       "revision": activityCalibration.revision, "baseline": capture.baseline,
@@ -381,14 +368,15 @@ final class Monitor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
                       "sources": capture.sources])
             }
         }
-        policy.sample(value, now: sampleTime)
-        returnWake.sample(policy.smoothedRSSI ?? value, now: sampleTime, farThreshold: policy.lockRSSI)
+        if previousSampleTime.map({ sampleTime - $0 > 3 }) != false { smoothedRSSI = nil }
+        smoothedRSSI = smoothedRSSI.map { 0.6 * $0 + 0.4 * value } ?? value
+        if !walkEpoch.isEmpty { walk.sample(value, at: Int(sampleTime * 1000)) }
         let collecting = calibrating
         if calibrationOnly { calibration.observe(value, now: sampleTime) }
         else if liveCalibration.active { liveCalibration.observe(value, now: sampleTime) }
         var sampleReport: [String: Any] = ["event": "calibration_sample", "sample_id": rssiSamples, "raw_rssi": value,
-              "decision_rssi": policy.smoothedRSSI ?? value, "collecting": collecting,
-              "lock": policy.lockRSSI, "unlock": policy.unlockRSSI]
+              "decision_rssi": smoothedRSSI ?? value, "collecting": collecting,
+              "uptime": sampleTime]
         if let previousSampleTime {
             sampleReport["sample_interval_seconds"] = sampleTime - previousSampleTime
         }
@@ -398,7 +386,7 @@ final class Monitor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     func fail(_ message: String) {
         unlockSecret.discard()
         unlockToken = ""
-        error = message; policy.fail(); awaitingHost = nil
+        error = message; policy.fail(); resetWalk()
         emit(["event": "error", "error": message])
     }
     func calibrationFailed(_ message: String) {
@@ -416,7 +404,7 @@ final class Monitor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
             return
         }
         liveCalibration.begin(identifier: identifier, now: now)
-        awaitingHost = nil; policy.cancelLockRequest(); returnWake.reset()
+        resetWalk()
         activityCalibration.reset(now: now)
         tick()
     }
@@ -425,7 +413,7 @@ final class Monitor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         liveCalibration.cancel()
         // Discard departure evidence collected during calibration, but retain
         // the continuously measured RSSI and its EMA on both boundaries.
-        awaitingHost = nil; policy.cancelLockRequest(); returnWake.reset()
+        resetWalk()
         activityCalibration.reset(now: now)
         lastReportAt = -100
         emit(["event": "calibration_finished", "capture_id": identifier, "result": result, "error": error])
@@ -453,7 +441,7 @@ final class Monitor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         emit(["event": "calibration_progress", "capture_id": identifier,
               "elapsed": elapsed, "samples": liveCalibration.capture.samples])
     }
-    func wakeDisplayForReturn() {
+    func wakeDisplayForReturn(decisionMs: Int) {
         // Use power management, not synthetic keys or the password path. A
         // one-shot declaration expires under the user's normal display timer.
         guard !observing, !calibrating, awake, lockedSession() == true,
@@ -461,10 +449,11 @@ final class Monitor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         let result = IOPMAssertionDeclareUserActivity("ProxiMic Ring returned" as CFString,
                                                      kIOPMUserActiveLocal, &displayActivityAssertion)
         var report: [String: Any] = ["event": "return_wake", "success": result == kIOReturnSuccess, "result": result,
-              "owned": policy.ownsLock,
+              "owned": policy.ownsLock, "decision_ms": decisionMs, "band_start_ms": walk.firstDecision ?? decisionMs,
               "unlock_ready": policy.awaitingGesture && unlockSecret.isPrepared && hostGestureReady && now - lastHostGestureState < 3
                               && !unlockToken.isEmpty && hostInstalledUnlockToken == unlockToken]
-        if let returnConfirmedAt { report["return_to_wake_ms"] = (now - returnConfirmedAt) * 1000 }
+        policy.wokeForLock = result == kIOReturnSuccess
+        report["uptime"] = now
         emit(report)
     }
     func calibrationTick() {
@@ -495,16 +484,15 @@ final class Monitor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         let locked = lockedSession()
         if now - lastPermission >= 5 { permission = permitted(); lastPermission = now }
         if central.isScanning && now >= scanUntil { central.stopScan() }
-        let discoveryInterval = locked == true || returnWake.awaitingReturn ? 1.0 : 10.0
+        let discoveryInterval = locked == true ? 1.0 : 10.0
         if now - lastDiscovery >= discoveryInterval { discover() }
         let connected = peripheral?.state == .connected
         refreshLockingAvailability()
         if connected { if connectedSince == nil { connectedSince = now } } else { connectedSince = nil }
-        // Request RSSI faster while locked/away; normal monitoring and manual
-        // calibration request 2 Hz. Actual callback cadence can be much slower.
-        // Allow small timer jitter without skipping a tick.
-        let rssiInterval = !calibrating && (locked == true || returnWake.awaitingReturn) ? 0.25 : 0.5
-        if awake && connected && now - lastRSSIRequestAt >= rssiInterval - 0.02 {
+        let rssiInterval = calibrating ? 0.5 : 0.25
+        let sinceRead = now - lastRSSIRequestAt
+        if awake && connected && sinceRead >= rssiInterval - 0.02 && (!rssiInFlight || sinceRead >= 3) {
+            rssiInFlight = true
             lastRSSIRequestAt = now; peripheral?.readRSSI()
         }
         if liveCalibration.active {
@@ -513,15 +501,11 @@ final class Monitor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
             return
         }
         if calibrationOnly { calibrationTick(); return }
-        if !canTrackActivity { activityCalibration.reset(now: now) }
+        if !canLearnFromActivity { activityCalibration.reset(now: now) }
         else { activityCalibration.expire(now: now) }
-        // Change boundaries only through the policy, which resets pending dwell.
-        let learned = calibration.thresholds()
-        policy.thresholdsReady = learned != nil
-        if let learned { policy.setThresholds(lock: learned.lockRSSI, unlock: learned.unlockRSSI) }
+        policy.thresholdsReady = calibration.qualified
         if locked != lastLock {
             lastReportAt = -100 // Install the unlock gesture route as soon as any lock is observed.
-            if locked == true { awaitingHost = nil }
             if let locked, lastLock != nil { emit(["event": locked ? "locked" : "unlocked"]) }
             if locked == false && lastLock == true {
                 error = ""; unlockSecret.discard(); invalidateHostGesture()
@@ -529,40 +513,14 @@ final class Monitor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
             lastLock = locked
         }
         if locked == nil { unlockSecret.discard(); invalidateHostGesture() }
-        // Turning Bluetooth off is not evidence that the wearer walked away.
-        if let action = policy.step(now: now, locked: locked, connected: connected,
-                                    permitted: permission && central.state == .poweredOn, awake: awake,
-                                    locallyActive: locallyActive) {
-            if observing { emit(["event": "would_act", "action": action == .lock ? "lock" : "unlock"]) }
-            else if action == .lock {
-                awaitingHost = now; emit(["event": "prepare_lock", "reason": policy.lastLockReason,
-                                         "lock": policy.lockRSSI, "unlock": policy.unlockRSSI])
-            }
-        }
-        if !policy.lockPending { awaitingHost = nil }
-        if let pending = awaitingHost, now - pending > 2 { fail("主程序未响应，未执行锁屏；请重新开启此功能") }
+        policy.observe(now: now, locked: locked, awake: awake)
         if policy.failed && error.isEmpty { fail("系统未确认锁定或解锁；请手动解锁后重新开启此功能") }
-        // Manual/idle locks have no prepare_lock handshake. Arm once while
-        // unlocked, and re-arm only after the previous lock has ended.
         if !observing && awake && permission && locked == false && !policy.failed {
             if !unlockSecret.prepare(locked: lockedSession(), load: { credential() }) {
                 // A lock racing this tick keeps the already prepared credential.
                 if lockedSession() == false { fail("无法准备解锁凭据，请在设置中允许访问已存密码后重新开启功能") }
             }
         }
-        let didReturn = returnWake.step(now: now, locked: locked, connected: connected,
-                           available: awake && permission && central.state == .poweredOn
-                                      && policy.thresholdsReady && !policy.failed,
-                           locallyActive: locallyActive, rawRSSI: lastRawRSSI, sampledAt: lastRSSIAt,
-                           weakDisconnect: policy.disconnectEvidence == "weak",
-                           farThreshold: policy.lockRSSI, nearThreshold: policy.unlockRSSI,
-                           awaySamples: policy.awaySamples, lostDelay: policy.lostDelay)
-        if didReturn {
-            returnConfirmedAt = lastRSSIAt ?? now
-            emit(["event": "return_confirmed", "decision_rssi": lastRawRSSI ?? 0,
-                  "signal_source": "raw", "smoothed_rssi": policy.smoothedRSSI ?? 0,
-                  "threshold": policy.unlockRSSI])
-        } else if !returnWake.returnConfirmed { returnConfirmedAt = nil }
         let canOfferGesture = !observing && locked == true && policy.awaitingGesture
                               && unlockSecret.isPrepared && awake && permission && central.state == .poweredOn
         if canOfferGesture {
@@ -570,38 +528,23 @@ final class Monitor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         } else { unlockToken = ""; hostInstalledUnlockToken = "" }
         let gestureReady = connected && hostGestureReady && now - lastHostGestureState < 3
         let unlockReady = canOfferGesture && gestureReady && hostInstalledUnlockToken == unlockToken
-        let didWake = returnDisplay.step(returnConfirmed: returnWake.returnConfirmed, locked: locked == true,
-                              requiresGesture: canOfferGesture,
-                              available: awake && permission && central.state == .poweredOn && !policy.failed,
-                              connected: connected, gestureReady: gestureReady,
-                              token: unlockToken, installedToken: hostInstalledUnlockToken)
-        if didWake {
-            if observing { emit(["event": "would_act", "action": "wake_display"]) }
-            else { wakeDisplayForReturn() }
-        }
-        let countdownSeconds = policy.lockCountdownRemaining(now: now)
-        if didReturn || didWake || countdownSeconds != lastCountdownSeconds || now - lastReportAt >= 1 {
+        if now - lastReportAt >= 1 {
             lastReportAt = now
-            lastCountdownSeconds = countdownSeconds
             let state = !permission ? "需要辅助功能权限" : !awake ? "电脑睡眠中" : policy.failed ? "自动操作已暂停" :
                     locked == true ? (canOfferGesture ? (unlockReady ? "手势已连接，请使用设置的解锁手势" :
                         "屏幕已锁定，正在恢复戒指手势连接") : "本次锁屏未准备解锁凭据，请先使用系统方式解锁") :
                     !connected ? "戒指已断连，正在重连；远离锁屏已暂停" :
                     !policy.lockingEnabled ? "主程序已断开，远离锁屏已暂停" :
-                    locallyActive ? "检测到近期操作，暂缓远离锁屏" :
-                    countdownSeconds > 0 ? "\(countdownSeconds) 秒后锁定屏幕，返回将自动取消" :
-                    policy.armed ? "正在监测距离" : "请把戒指靠近电脑，正在确认信号"
+                    now - lastWalkReport > 1.5 ? "等待完整的 5 秒步态数据" : "正在监测步态和距离"
             let note = learningNote
             var report: [String: Any] = ["event": "monitor", "permission": permission,
-                "connected": connected, "armed": policy.armed, "owned": policy.ownsLock,
+                "connected": connected, "armed": policy.lockingEnabled, "owned": policy.ownsLock,
                 "locking_enabled": policy.lockingEnabled,
                 "reconnect_allowed": canOfferGesture,
                 "gesture_eligible": canOfferGesture,
-                "locked": locked ?? false, "lock_pending": awaitingHost != nil || policy.lockPending,
-                "lock_countdown_seconds": countdownSeconds,
+                "locked": locked ?? false, "lock_pending": policy.lockPending,
                 "unlock_token": canOfferGesture && gestureReady ? unlockToken : "",
                 "gesture_ready": gestureReady, "unlock_ready": unlockReady,
-                "return_wake_pending": returnWake.returnConfirmed && !returnDisplay.wokeForReturn,
                 "error": error, "observing": observing,
                 "state": note.isEmpty ? state : "\(state) · \(note)",
                 "calibration_samples": calibration.samples,
@@ -611,38 +554,31 @@ final class Monitor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
                 "activity_calibration_active": canLearnFromActivity
                     && !activityCalibration.activeSources(now: now).isEmpty,
                 "activity_calibration_sources": activityCalibration.activeSources(now: now).map(\.rawValue),
-                "activity_lock_protected": locallyActive,
                 "rssi_samples": rssiSamples,
-                "thresholds_ready": policy.thresholdsReady, "disconnect_evidence": policy.disconnectEvidence,
-                "awaiting_return": returnWake.awaitingReturn,
-                "return_confirmed": returnWake.returnConfirmed,
-                "departure_samples": returnWake.departureSamples,
-                "required_departure_samples": policy.awaySamples,
-                "lock": (policy.lockRSSI * 10).rounded() / 10, "unlock": (policy.unlockRSSI * 10).rounded() / 10]
+                "thresholds_ready": policy.thresholdsReady]
+            if let near = calibration.nearThreshold { report["unlock"] = near }
             if let baseline = calibration.baseline { report["baseline"] = (baseline * 10).rounded() / 10 }
             if let lastRSSIAt { report["rssi_age_seconds"] = now - lastRSSIAt }
             if connected, let raw = lastRawRSSI { report["raw_rssi"] = raw }
-            if let rssi = policy.smoothedRSSI { report["rssi"] = Int(rssi.rounded()) }
+            if let rssi = smoothedRSSI { report["rssi"] = Int(rssi.rounded()) }
             emit(report)
         }
         emitSignalTrace(locked: locked, connected: connected)
     }
     func emitSignalTrace(locked: Bool?, connected: Bool) {
         let instant = now
-        let signalState = liveCalibration.active ? "calibrating" : policy.signalState(now: instant, locked: locked, connected: connected,
-            permitted: permission && central.state == .poweredOn, awake: awake, locallyActive: locallyActive)
-        let countdown = policy.lockCountdownRemaining(now: instant)
-        let signature = "\(rssiSamples)|\(signalState)|\(policy.lockDepartureSamples)|\(countdown)|\(policy.lockRSSI)|\(policy.ownsLock)"
+        let signalState = calibrating ? "calibrating" : locked == true ? "locked" :
+            !connected ? "disconnected" : !policy.lockingEnabled || !awake || !permission || policy.failed ? "paused" : "normal"
+        let signature = "\(rssiSamples)|\(signalState)|\(lastRSSIAt != nil)|\(calibration.baseline ?? 0)"
         guard signature != lastSignalTrace else { return }
         lastSignalTrace = signature
-        var trace: [String: Any] = ["event": "signal_trace", "trace_uptime": instant, "signal_state": signalState,
-            "lock_departure_samples": policy.lockDepartureSamples, "required_departure_samples": policy.awaySamples,
-            "lock_countdown_seconds": countdown, "lock_reason": policy.ownsLock || policy.lockPending ? policy.lastLockReason : ""]
+        var trace: [String: Any] = ["event": "signal_trace", "trace_uptime": instant, "signal_state": signalState]
         if let baseline = calibration.baseline {
-            trace["baseline"] = baseline; trace["lock"] = policy.lockRSSI
+            trace["baseline"] = baseline; trace["near"] = calibration.nearThreshold
         }
-        if connected, let sampledAt = lastRSSIAt, instant - sampledAt <= DepartureEvidence.maxSampleGap,
-           let raw = lastRawRSSI, let smoothed = policy.smoothedRSSI {
+        if connected, let sampledAt = lastRSSIAt, instant - sampledAt <= 3,
+           let raw = lastRawRSSI, let smoothed = smoothedRSSI {
+            trace["sample_uptime"] = sampledAt
             trace["sample_id"] = rssiSamples; trace["raw_rssi"] = raw; trace["decision_rssi"] = smoothed
         }
         emit(trace)
@@ -655,26 +591,67 @@ final class Monitor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         }
         return "尚未校准，请在设置中采集 10 秒基线"
     }
-    func hostReady() {
-        refreshLockingAvailability()
-        guard !observing, !calibrating, let requested = awaitingHost, now - requested <= 2,
-              policy.lockPending, policy.hasFreshDeparture(now: now), lockingConnectionReady,
-              lockedSession() == false, permitted(), awake else { return }
-        if locallyActive {
-            awaitingHost = nil; policy.cancelLockRequest(); return
+    func receiveScore(at time: Int, end: Int, score: Double) {
+        let instant = Int(now * 1000)
+        guard !calibrating, awake, lockingConnectionReady, !policy.failed, score.isFinite,
+              time > lastDecision, time <= instant + 5, time >= instant - 1500,
+              let near = calibration.nearThreshold else { return }
+        lastDecision = time
+        // Never use samples from before reconnect, resume or changing the selected device.
+        let valid = end >= walkSince + 4980 && end <= time && instant - end <= 1500
+        func logDecision(_ details: [String: Any]) {
+            var fields = details
+            fields["event"] = "walk_decision"
+            if valid && score >= 0 { fields["score"] = score; fields["imu_end_ms"] = end }
+            emit(fields)
         }
-        awaitingHost = nil
-        guard unlockSecret.prepare(locked: lockedSession(), load: { credential() }) else {
-            fail("尚未允许读取解锁密码；请在设置中点击允许访问已存密码，再开启功能")
-            return
+        let decision = walk.decide(at: time, end: end, score: valid ? score : -1, now: instant,
+                                   near: near, diagnostic: logDecision)
+        if score >= 0 && valid { lastWalkReport = now }
+        var report: [String: Any] = ["event": "walk_score", "uptime": Double(time) / 1000,
+            "walking": decision.walking, "away": decision.away, "approach": decision.approach]
+        if valid && score >= 0 { report["score"] = score }
+        emit(report)
+        guard decision.away || decision.approach else { lastWalkBlock = ""; return }
+        let locked = lockedSession()
+        let shouldWake = decision.approach && (!decision.away || locked == true)
+        func blocked(_ reason: String) {
+            let phase = shouldWake ? "wake_blocked" : "lock_blocked"
+            let start = walk.firstDecision ?? time
+            let key = "\(start)/\(phase)/\(reason)"
+            if lastWalkBlock != key {
+                logDecision(["phase": phase, "band_start_ms": start, "decision_ms": time, "reason": reason])
+                lastWalkBlock = key
+            }
         }
-        guard lockedSession() == false, permitted(), awake else {
-            fail("锁屏条件已改变，未执行锁屏"); return
+        guard !observing else { blocked("observe_only"); return }
+        policy.observe(now: now, locked: locked, awake: awake)
+        guard !policy.failed else { blocked("system_action_unconfirmed"); return }
+        guard permission else { blocked("permission_missing"); return }
+        guard central.state == .poweredOn else { blocked("bluetooth_unavailable"); return }
+        if shouldWake {
+            guard locked == true else { blocked(locked == false ? "already_unlocked" : "session_unknown"); return }
+            guard !policy.wokeForLock else { blocked("already_woken"); return }
+            guard permitted() else { blocked("permission_missing"); return }
+            lastWalkBlock = ""
+            wakeDisplayForReturn(decisionMs: time)
+        } else {
+            guard locked == false else { blocked(locked == true ? "already_locked" : "session_unknown"); return }
+            guard !policy.lockPending else { blocked("lock_already_pending"); return }
+            guard unlockSecret.prepare(locked: lockedSession(), load: { credential() }) else {
+                blocked("credential_unavailable")
+                fail("无法准备解锁凭据，请允许访问已存密码"); return
+            }
+            guard lockedSession() == false else { blocked("session_changed"); return }
+            guard lockingConnectionReady else { blocked("connection_lost"); return }
+            guard permitted() else { blocked("permission_missing"); return }
+            guard now * 1000 - Double(end) <= 1500 else { blocked("stale_imu_window"); return }
+            policy.requestLock(now: now)
+            lastWalkBlock = ""
+            emit(["event": "lock_trigger", "uptime": now, "reason": "walking_away",
+                  "decision_ms": time, "band_start_ms": walk.firstDecision ?? time])
+            key(12, flags: [.maskControl, .maskCommand])
         }
-        if locallyActive || !lockingConnectionReady || !policy.hasFreshDeparture(now: now) {
-            policy.cancelLockRequest(); return
-        }
-        key(12, flags: [.maskControl, .maskCommand]) // macOS Lock Screen: Control-Command-Q
     }
     func unlock() {
         guard !observing, awake, policy.unlockPending, lockedSession() == true, permitted() else { fail("解锁条件已改变，未输入密码"); return }
@@ -736,15 +713,13 @@ case "monitor", "observe":
     if args.first == "monitor" && lockedSession() != false {
         emit(["event": "error", "error": "请先使用系统方式解锁电脑，再开启手势解锁功能"]); exit(2)
     }
-    guard (args.count == 4 || args.count == 5), let uuid = UUID(uuidString: args[1]),
-          let away = Int(args[2]), let lost = Int(args[3]),
-          away >= 1, away <= 60, lost >= 5, lost <= 120,
-          (args.first == "observe" || credentialReady()) else { status("距离锁屏尚未就绪，请在设置中确认戒指、密码及密码访问权限"); exit(2) }
-    let baseline = args.count == 5 ? Double(args[4]) : nil
+    guard (args.count == 2 || args.count == 3), let uuid = UUID(uuidString: args[1]),
+          (args.first == "observe" || credentialReady()) else { status("距离锁屏尚未就绪，请检查设置"); exit(2) }
+    let baseline = args.count == 3 ? Double(args[2]) : nil
     guard args.first == "observe" || (baseline != nil && baseline!.isFinite && (-100 ... -20).contains(baseline!)) else {
         status("请先在设置中完成当前戒指的 10 秒校准"); exit(2)
     }
-    let monitor = Monitor(target: uuid, policy: PresencePolicy(awaySamples: away, lostDelay: Double(lost)),
+    let monitor = Monitor(target: uuid, policy: PresencePolicy(),
                           observing: args.first == "observe", baseline: baseline)
     monitor.tick() // Prepare before the user can lock immediately after enabling.
     withExtendedLifetime(monitor) { app.run() }

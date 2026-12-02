@@ -76,7 +76,11 @@ class ProcessRuntime:
             try:
                 if message[0] == 'sensor':
                     if self.transport.ready:
-                        self.transport.session._demux(None, message[2])
+                        session = self.transport.session
+                        if message[2][:2] == b"\x21\x02":
+                            session._demux(None, message[2], received_ns=message[1])
+                        else:
+                            session._demux(None, message[2])
                 elif self.stream is not None and message[1] == self.stream.identity:
                     self.stream.receive(*message[2:])
             except Exception:

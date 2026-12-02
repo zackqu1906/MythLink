@@ -113,17 +113,17 @@ def test_live_signal_and_recalibration_on_lock_page(proximity_ui, tmp_path, size
     proximity.enabled = True
     proc = proximity._process
     proc.send(dict(event="monitor", connected=True, permission=True, rssi=-73, raw_rssi=-80,
-                   rssi_age_seconds=0, baseline=-64, lock=-72, unlock=-68,
+                   rssi_age_seconds=0, baseline=-64, unlock=-70,
                    activity_calibration_active=True, activity_calibration_samples=3,
                    activity_calibration_sources=["keyboardMouse"]))
     proc.send(dict(event="calibration_sample", raw_rssi=-80, decision_rssi=-73.2))
     QTest.qWait(30)
     assert item(root, "lockLiveRaw").property("text") == "-80.0 dBm"
-    assert item(root, "lockLiveSmoothed").property("text") == "-73.2 dBm"
+    assert item(root, "lockLiveWalkScore").property("text") == "—"
     assert item(root, "lockLiveBaseline").property("text") == "-64.0 dBm"
-    assert item(root, "lockLiveThreshold").property("text") == "-72.0 dBm"
+    assert item(root, "lockLiveThreshold").property("text") == "-70.0 dBm"
     assert "正在自动采样：3 / 5" in item(root, "lockLiveLearning").property("text")
-    for name in ("Raw", "Smoothed", "Baseline", "Threshold", "Decision", "Learning"):
+    for name in ("Raw", "WalkScore", "Baseline", "Threshold", "Decision", "Learning"):
         control = item(root, "lockLive" + name)
         position = control.mapToScene(QPointF())
         assert 0 <= position.x() <= root.width() - control.width()
@@ -134,15 +134,15 @@ def test_live_signal_and_recalibration_on_lock_page(proximity_ui, tmp_path, size
                    duration_seconds=2, sources=["keyboardMouse"]))
     QTest.qWait(30)
     assert item(root, "lockLiveBaseline").property("text") == "-80.0 dBm"
-    assert item(root, "lockLiveThreshold").property("text") == "-88.0 dBm"
+    assert item(root, "lockLiveThreshold").property("text") == "-86.0 dBm"
     open_details(root)
     assert item(root, "proximityLiveRaw").property("text") == "-80.0 dBm"
     assert item(root, "proximityLiveBaseline").property("text") == "-80.0 dBm"
-    assert item(root, "proximityLiveThreshold").property("text") == "-88.0 dBm"
+    assert item(root, "proximityLiveThreshold").property("text") == "-86.0 dBm"
     proc.send(dict(event="monitor", connected=False))
     QTest.qWait(30)
     assert item(root, "proximityLiveRaw").property("text") == "—"
-    assert item(root, "proximityLiveSmoothed").property("text") == "—"
+    assert item(root, "proximityLiveWalkScore").property("text") == "—"
     assert item(root, "proximityLiveBaseline").property("text") == "-80.0 dBm"
 
 
@@ -171,9 +171,9 @@ def test_calibration_updates_live_display_and_monitor_baseline(proximity_ui, mod
     proc.send(dict(event="calibration_sample", raw_rssi=-79, decision_rssi=-77.2))
     QTest.qWait(20)
     assert item(root, "lockLiveRaw").property("text") == "-79.0 dBm"
-    assert item(root, "lockLiveSmoothed").property("text") == "-77.2 dBm"
+    assert item(root, "lockLiveWalkScore").property("text") == "—"
     assert item(root, "lockLiveBaseline").property("text") == "-64.0 dBm"
-    assert item(root, "lockLiveThreshold").property("text") == "-72.0 dBm"
+    assert item(root, "lockLiveThreshold").property("text") == "-70.0 dBm"
 
     if mode.startswith("manual"):
         proc.send(dict(event="calibration_complete", device=proximity._target, baseline=-80,
@@ -185,7 +185,7 @@ def test_calibration_updates_live_display_and_monitor_baseline(proximity_ui, mod
     QTest.qWait(20)
     # Both routes notify QML immediately, without waiting for a monitor report.
     assert item(root, "lockLiveBaseline").property("text") == "-80.0 dBm"
-    assert item(root, "lockLiveThreshold").property("text") == "-88.0 dBm"
+    assert item(root, "lockLiveThreshold").property("text") == "-86.0 dBm"
     # Calibration changes boundaries, not the last real Bluetooth measurement.
     assert item(root, "lockLiveRaw").property("text") == "-79.0 dBm"
     saved = json.loads(controller._settings.value("proximity/calibrations/" + proximity._target))
@@ -200,15 +200,14 @@ def test_calibration_updates_live_display_and_monitor_baseline(proximity_ui, mod
             assert proximity._process is previous_monitor and not proc.killed
     else:
         assert proximity._process is proc and not proc.killed
-        assert proximity.learnedThresholds["lock"] == -88
-        assert proximity.learnedThresholds["unlock"] == -84
+        assert proximity.learnedThresholds["unlock"] == -86
     if proximity._process is not None:
         proximity._process.send(dict(event="calibration_sample", raw_rssi=-82, decision_rssi=-81.3))
         QTest.qWait(20)
         assert item(root, "lockLiveRaw").property("text") == "-82.0 dBm"
-        assert item(root, "lockLiveSmoothed").property("text") == "-81.3 dBm"
+        assert item(root, "lockLiveWalkScore").property("text") == "—"
     assert item(root, "lockLiveBaseline").property("text") == "-80.0 dBm"
-    assert item(root, "lockLiveThreshold").property("text") == "-88.0 dBm"
+    assert item(root, "lockLiveThreshold").property("text") == "-86.0 dBm"
 
 
 @pytest.mark.parametrize("size", [(1200, 780), (940, 700)])
@@ -232,41 +231,32 @@ def test_signal_chart_scrolls_and_marks_actual_departure_states(proximity_ui, tm
         baseline = -64 if elapsed < 25 else -68
         raw = -62 + math.sin(i * 1.3) * 3 if elapsed < 42 else -64 - (elapsed - 42) * 1.4 + math.sin(i) * 2
         smoothed = raw if i == 0 else smoothed * 0.6 + raw * 0.4
-        state = ("calibrating" if 8 <= elapsed < 18 else "protected" if 23 <= elapsed < 31
+        state = ("calibrating" if 8 <= elapsed < 18
                  else "away" if elapsed >= 51 else "normal")
         timeline.record(dict(raw=raw, smoothed=smoothed, baseline=baseline, threshold=baseline - 8,
                              state=state, weak_samples=1 if state == "away" else 0), sample=True)
     timeline._clock = time.monotonic
-    trace = dict(event="signal_trace", sample_id=112, raw_rssi=-84, decision_rssi=-81.2,
-                 baseline=-68, lock=-76, signal_state="countdown", lock_departure_samples=2,
-                 required_departure_samples=2, lock_countdown_seconds=5)
     chart = item(root, "lockLiveChart")
-    canvas = chart.findChild(QObject, "proximitySignalCanvas")
-    state_label = chart.findChild(QObject, "proximityChartState")
-    painted = QSignalSpy(canvas.painted)
-    proximity._process.send(dict(event="calibration_sample", sample_id=112, raw_rssi=-84, decision_rssi=-81.2))
-    proximity._process.send(trace)
-    # No one-second monitor packet or UI polling is needed to update the graph.
-    assert chart.property("points")[-1]["smoothed"] == -81.2
-    assert "5 秒后锁屏" in state_label.property("text")
-    assert state_label.property("color").name() == "#d95536"
-    before = chart.property("viewNow")
-    QTest.qWait(80)
-    assert chart.property("animating") and chart.property("viewNow") > before
-    assert painted.count() > 0
+    canvas = item(chart, "proximitySignalCanvas")
+    now = time.monotonic()
+    proximity._process.send(dict(event="walk_score", uptime=now, score=.94, walking=True, away=True))
+    proximity._process.send(dict(event="lock_trigger", uptime=now))
+    QTest.qWait(200)
+    rows = chart.property("points")
+    if hasattr(rows, "toVariant"): rows = rows.toVariant()
+    assert any(row.get("walking") and row.get("away") for row in rows)
+    assert any(row.get("marker") == "lock" for row in rows)
+    assert item(root, "lockLiveWalkScore").property("text") == "0.94"
+    click(chart, "proximityChartPause")
+    frozen = chart.property("viewNow")
+    timeline.record(dict(raw=-75, smoothed=-75), sample=True)
+    QTest.qWait(180)
+    assert chart.property("viewNow") == frozen
+    click(chart, "proximityChartPause")
+    QTest.qWait(180)
+    assert chart.property("viewNow") > frozen
     position = canvas.mapToScene(QPointF())
-    assert position.x() >= 0 and position.x() + canvas.width() <= root.width()
-    assert position.y() >= 0 and position.y() + canvas.height() <= root.height()
-    screenshot(root, tmp_path, f"lock-chart-countdown-{size[0]}.png")
-    preview = chart.grabToImage()
-    QTest.qWait(40)
-    shots = Path(os.environ.get("MYTHLINK_SCREENSHOT_DIR", str(tmp_path)))
-    assert preview.image().save(str(shots / f"lock-chart-preview-{size[0]}.png"))
-    proximity._process.send(trace | dict(signal_state="locked", lock_reason="weak_signal", lock_countdown_seconds=0))
-    assert "远离触发" in state_label.property("text")
-    assert state_label.property("color").name() == "#bc354c"
-    QTest.qWait(30)
-    screenshot(root, tmp_path, f"lock-chart-locked-{size[0]}.png")
+    screenshot(root, tmp_path, f"lock-chart-walk-{size[0]}.png")
 
     # Inspect historical values with actual pointer events. The card occupies
     # its own space, and updates on delivery of the move, without a hover timer.
@@ -279,7 +269,7 @@ def test_signal_chart_scrolls_and_marks_actual_departure_states(proximity_ui, tm
     assert card_position.y() + card.height() <= root.height()
     fixed_now = time.monotonic()
     timeline._clock = lambda: fixed_now
-    QTest.qWait(30)
+    QTest.qWait(160)
     samples = [point for point in timeline.points if point["sample"]]
     for index in (5, 52, 90, 110, 30, 75):
         expected = samples[index]
@@ -290,11 +280,11 @@ def test_signal_chart_scrolls_and_marks_actual_departure_states(proximity_ui, tm
         if hasattr(selected, "toVariant"):
             selected = selected.toVariant()
         assert selected["time"] == expected["time"]
-        for key in ("raw", "smoothed", "baseline", "threshold"):
+        for key in ("raw", "baseline", "threshold"):
             assert item(chart, "proximityChartInspection_" + key).property("text") == f"{expected[key]:.1f}"
         assert card.mapToScene(QPointF()) == card_position and card.height() == card_height
         if index == 52:
-            assert item(chart, "proximityChartInspectionState").property("text") == "操作保护中"
+            assert item(chart, "proximityChartInspectionState").property("text") == "未达到远离条件"
             QTest.qWait(20)
             screenshot(root, tmp_path, f"lock-chart-inspection-{size[0]}.png")
         if index == 30:
@@ -307,6 +297,7 @@ def test_signal_chart_scrolls_and_marks_actual_departure_states(proximity_ui, tm
 
     # Empty history and missing intervals must not show an unrelated sample.
     timeline.reset()
+    QTest.qWait(160)
     center = area.mapToScene(QPointF(area.width() / 2, area.height() / 2)).toPoint()
     QTest.mouseMove(root, center, 0)
     assert item(chart, "proximityChartInspectionTime").property("text") == "此处无有效采样"
@@ -340,7 +331,7 @@ def test_baseline_evidence_switches_and_updated_thresholds(proximity_ui, tmp_pat
                       samples=[-70] * 5, duration_seconds=2, sources=["voice"]))
     QTest.qWait(30)
     details = item(root, "proximityCalibrationDetails").property("text")
-    assert "-70.0" in details and "-74.0" in details and "-78.0" in details
+    assert "-70.0" in details and "-76.0" in details
     for name in ("enabled", "keyboardMouse", "gestures", "voice"):
         assert item(root, "proximityBaseline_" + name).property("enabled")
     flick = item(root, "runtimeSettingsScroll").property("contentItem")
@@ -369,13 +360,12 @@ def test_proximity_details_and_advanced_disclosure_do_not_change_configuration(p
     finish_status(proximity, password=False, password_access=False, permission=False)
     QTest.qWait(30)
     assert not item(root, "proximityAdvancedSettings").property("visible")
-    assert not item(root, "proximity_awaySamples").property("visible")
     screenshot(root, tmp_path, f"proximity-top-{size[0]}.png")
     scroll_bottom(root)
     screenshot(root, tmp_path, f"proximity-bottom-{size[0]}.png")
     click(root, "proximityAdvancedButton")
     QTest.qWait(20)
-    assert item(root, "proximity_awaySamples").property("visible")
+    assert item(root, "proximityCalibrationDetails").property("visible")
     scroll_bottom(root)
     screenshot(root, tmp_path, f"proximity-advanced-{size[0]}.png")
     for name in ("settingsApplyButton", "proximityRevealComponent"):
@@ -439,8 +429,7 @@ def test_calibration_progress_and_cancel_preserve_existing_baseline_and_switch(p
     assert "原校准数据已保留" in item(root, "proximityCalibrationStatus").property("text")
     assert controller._settings.value("proximity/calibrations/" + proximity._target) == before
     click(root, "proximityAdvancedButton")
-    for name in ("proximity_awaySamples", "proximity_lostDelay"):
-        assert item(root, name).property("enabled") == (not enabled)
+    assert item(root, "proximityAdvancedSettings").property("visible")
     if enabled:
         assert calls[-1][0] == "monitor"
     else:

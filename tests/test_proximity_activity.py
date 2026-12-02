@@ -46,7 +46,7 @@ def test_automatic_baseline_and_both_thresholds_survive_relaunch(proximity):
     process = c._process
     process.send(update(c))
     assert c.savedCalibration["baseline"] == -70
-    assert c.learnedThresholds["lock"] == -78 and c.learnedThresholds["unlock"] == -74
+    assert c.learnedThresholds["unlock"] == -76
     assert c._process is process
     target = c._target
     c.enabled = False
@@ -79,10 +79,9 @@ def test_each_activity_source_updates_without_a_baseline_delta_limit(proximity, 
     assert "正在自动采样：4 / 5" in c.baselineLearningStatus
     process.send(update(c, baseline=baseline, samples=[baseline] * 5, sources=sources))
     assert c.savedCalibration["baseline"] == baseline
-    assert c.learnedThresholds["lock"] == baseline - 8
-    assert c.learnedThresholds["unlock"] == baseline - 4
+    assert c.learnedThresholds["unlock"] == baseline - 6
     assert c.signalTimeline.points[-1]["baseline"] == baseline
-    assert c.signalTimeline.points[-1]["threshold"] == baseline - 8
+    assert c.signalTimeline.points[-1]["threshold"] == baseline - 6
     assert json.loads(settings.value("proximity/calibrations/" + c._target))["baseline"] == baseline
     assert c._process is process and not process.killed
 
@@ -179,7 +178,7 @@ def test_activity_tolerates_short_ui_delays_without_accepting_old_events(proximi
         assert c._process.writes[-2:] == [b"host-connected 1\n", b"baseline-activity 2 voice\n"]
 
 
-def test_activity_during_lock_preparation_is_forwarded_but_locked_activity_is_not(proximity):
+def test_consumed_gestures_after_trigger_do_not_train_desk_baseline(proximity):
     c, _ = proximity
     prepare(c); c.enabled = True
     c.setBaselineOption("enabled", True); c.setBaselineOption("gestures", True)
@@ -187,11 +186,11 @@ def test_activity_during_lock_preparation_is_forwarded_but_locked_activity_is_no
     proc.send(dict(event="monitor", permission=True, locked=False, lock_pending=True))
     assert c.filter_gesture("tap", conn)  # Still consumed; never execute an ordinary gesture while preparing.
     QCoreApplication.processEvents()
-    assert proc.writes.count(b"baseline-activity 2 gestures\n") == 1
+    assert proc.writes.count(b"baseline-activity 2 gestures\n") == 0
     proc.send(dict(event="locked"))
     c.filter_gesture("tap", conn)
     QCoreApplication.processEvents()
-    assert proc.writes.count(b"baseline-activity 2 gestures\n") == 1
+    assert proc.writes.count(b"baseline-activity 2 gestures\n") == 0
 
 
 @pytest.mark.parametrize("count,duration", [(5, 2), (5, 100), (11, 10), (20, 60)])
@@ -207,12 +206,12 @@ def test_short_sparse_and_previous_auto_captures_remain_valid(proximity, count, 
 @pytest.mark.skipif(sys.platform != "darwin" or not shutil.which("xcrun"), reason="Swift macOS toolchain")
 def test_native_activity_collection_and_existing_lock_return_policies(tmp_path):
     root = Path(__file__).resolve().parents[1] / "native/ProxiMicPresence"
-    for suite in ("ActivityCalibration", "Calibration", "ReturnWake", "Countdown", ""):
+    for suite in ("ActivityCalibration", "Calibration", ""):
         main = root / "Tests" / suite / "main.swift"
         executable = tmp_path / (suite or "policy")
         subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-module-cache-path", str(tmp_path / "cache"),
                         str(root / "Policy.swift"), str(root / "Calibration.swift"),
-                        str(root / "ReturnWakePolicy.swift"), str(root / "UnlockSecret.swift"),
+                        str(root / "WalkSignal.swift"), str(root / "UnlockSecret.swift"),
                         str(main), "-o", str(executable)],
                        check=True, capture_output=True, text=True)
         subprocess.run([str(executable)], check=True, capture_output=True, text=True)

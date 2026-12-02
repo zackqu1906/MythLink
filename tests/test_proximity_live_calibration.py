@@ -17,7 +17,7 @@ def test_manual_calibration_keeps_monitor_samples_and_both_chart_boundaries_cont
     proc = c._process
     timeline = c.signalTimeline; timeline.reset()
     trace = dict(event="signal_trace", raw_rssi=-70, decision_rssi=-67.2,
-                 baseline=-64, lock=-72, signal_state="normal")
+                 baseline=-64, near=-70, signal_state="normal")
     proc.send(trace | dict(sample_id=1))
     c.startCalibration()
     assert c._process is proc and not proc.killed
@@ -29,13 +29,13 @@ def test_manual_calibration_keeps_monitor_samples_and_both_chart_boundaries_cont
     complete(c, proc)
     assert proc.writes[-1] == f"calibration-accept {token}\n".encode()
     proc.send(dict(event="calibration_finished", capture_id=token, result="saved"))
-    proc.send(trace | dict(sample_id=3, baseline=-80, lock=-88, raw_rssi=-80, decision_rssi=-75.392))
+    proc.send(trace | dict(sample_id=3, baseline=-80, near=-86, raw_rssi=-80, decision_rssi=-75.392))
     assert c._process is proc and not proc.killed and not c.calibrating
     assert not any(p["state"] in {"paused", "stale", "disconnected"} for p in timeline.points)
     samples = [p for p in timeline.points if p["sample"]]
     assert [p["smoothed"] for p in samples] == [-67.2, -72.32, -75.392]
     assert [p["baseline"] for p in samples] == [-64, -64, -80]
-    assert c.savedCalibration["baseline"] == -80 and c.learnedThresholds["lock"] == -88
+    assert c.savedCalibration["baseline"] == -80 and c.learnedThresholds["unlock"] == -86
 
 
 def test_cancel_and_late_completion_do_not_replace_baseline_or_stop_monitor(proximity):
@@ -89,10 +89,8 @@ def test_lock_request_and_auto_learning_cannot_race_manual_capture(proximity):
     c.startCalibration()
     proc.send(dict(event="monitor", locked=False, permission=True, connected=True, locking_enabled=True,
                    lock_countdown_seconds=4, lock_pending=False))
-    assert c.lockNoticeState == ""
-    proc.send(dict(event="prepare_lock"))
-    assert proc.writes[-1] == b"lock-cancel\n"
-    assert b"lock-ready\n" not in proc.writes
+    c._send_walk_score(object(), 1000, 0.99, 1000)
+    assert not any(w.startswith(b"walk ") for w in proc.writes)
     proc.send(dict(event="baseline_updated", device=c._target, revision=c._baseline_revision,
                    baseline=-90, samples=[-90] * 5, duration_seconds=2, sources=["keyboardMouse"]))
     assert c.savedCalibration == original

@@ -27,9 +27,10 @@ def helper_path() -> Path:
 
 class ProximityController(QObject):
     changed = Signal()
-    lockNoticeChanged = Signal()
+    _walkScore = Signal(object, object, object, object)
     diagnostic = Signal(object)
-    lockPreparing = Signal()
+    walkStreamStarted = Signal()
+    lockTriggered = Signal()
     locked = Signal()
     unlocked = Signal()
     reconnectRequested = Signal(str)
@@ -40,12 +41,11 @@ class ProximityController(QObject):
         super().__init__(parent)
         self._gesture_state = (False, "")  # Immutable snapshot read by model worker.
         self._input_resume_allowed = False
-        self._lock_preparing = False
-        self._lock_notice_state = ""
-        self._lock_countdown_seconds = 0
-        self._lock_notice_timer = QTimer(self)
-        self._lock_notice_timer.setSingleShot(True)
-        self._lock_notice_timer.timeout.connect(self._clear_lock_notice)
+        self._walk_source = None
+        self._walk_connection = None
+        self._walk_epoch = ""
+        self._walk_worker = None
+        self._walkScore.connect(self._send_walk_score, Qt.QueuedConnection)
         self._gesture_guard = threading.Lock()
         self._claimed_token = ""
         self._unlockGesture.connect(self._apply_unlock_gesture, Qt.QueuedConnection)
@@ -80,13 +80,12 @@ class ProximityController(QObject):
         self._timeline = ProximityTimeline(self)
         self._trace_protocol = False
         self._trace_sample_id = None
-        self._trace_clock_offset = None
         self._closed = False
         self._manually_disconnected = False
         self._last_monitor_state = None
         self._monitor_logged_at = 0.0
-        defaults = dict(awaySamples=2, lostDelay=15)
-        self._values = {}
+        self._walk_score_count = 0
+        self._walk_peak_score = None
         self._baseline_options = {key: settings.value("proximity/baseline/" + key, default, type=bool)
                                   for key, default in dict(enabled=False, keyboardMouse=True,
                                                            gestures=False, voice=False).items()}
@@ -103,15 +102,9 @@ class ProximityController(QObject):
         self._calibration_status = ""
         self._reconnect_target = ""
         self._monitor_received_at = 0.0
-        for retired in ("lockRSSI", "unlockRSSI", "automaticThresholds", "nearDelay", "oneSecondUnlockMigrated", "awayDelay"):
+        for retired in ("lockRSSI", "unlockRSSI", "automaticThresholds", "nearDelay", "oneSecondUnlockMigrated",
+                        "awayDelay", "awaySamples", "lostDelay", "walkDurationMs"):
             settings.remove("proximity/" + retired)
-        for key, fallback in defaults.items():
-            try:
-                self._values[key] = int(settings.value("proximity/" + key, fallback))
-            except (ValueError, TypeError, OverflowError):
-                self._values[key] = fallback
-        if not self.valid_options(self._values):
-            self._values = defaults.copy()
         self._watchdog = QTimer(self)
         self._watchdog.setSingleShot(True)
         self._watchdog.timeout.connect(self._timeout)
@@ -120,11 +113,6 @@ class ProximityController(QObject):
             app.aboutToQuit.connect(self.close)
         if sys.platform == "darwin" and os.environ.get("PROXIMIC_STARTUP_PROBE") != "1":
             QTimer.singleShot(0, self.refresh)
-
-    @staticmethod
-    def valid_options(v):
-        return (1 <= v["awaySamples"] <= 60 and
-                5 <= v["lostDelay"] <= 120)
 
     @Property(bool, notify=changed)
     def enabled(self): return self._enabled
@@ -146,10 +134,6 @@ class ProximityController(QObject):
 
     @Property(bool, notify=changed)
     def busy(self): return self.calibrating or (self._process is not None and self._command != "monitor")
-    @Property(str, notify=lockNoticeChanged)
-    def lockNoticeState(self): return self._lock_notice_state
-    @Property(int, notify=lockNoticeChanged)
-    def lockCountdownSeconds(self): return self._lock_countdown_seconds
     @Property(str, notify=changed)
     def deviceName(self): return self._name or "请先在主界面连接戒指"
     @Property(bool, notify=changed)
@@ -189,8 +173,6 @@ class ProximityController(QObject):
             return f"正在自动采样：{samples} / 5 个有效读数，跨度至少 2 秒后更新。"
         return "等待所选操作后的信号；仅采集操作后 3 秒内的读数。"
     @Property("QVariantMap", notify=changed)
-    def options(self): return dict(self._values)
-    @Property("QVariantMap", notify=changed)
     def baselineOptions(self): return dict(self._baseline_options)
     @Property("QVariantMap", notify=changed)
     def learnedThresholds(self): return dict(self._thresholds)
@@ -220,7 +202,7 @@ class ProximityController(QObject):
     def _update_signal(self, raw, smoothed, age=0):
         # Display the native decision value; never apply a second UI-side filter.
         if (any(type(v) not in (int, float) or not math.isfinite(v) for v in (raw, smoothed, age))
-                or not -100 <= raw <= -20 or not -110 <= smoothed < 0 or not 0 <= age < 3):
+                or not -110 <= raw < 0 or not -110 <= smoothed < 0 or not 0 <= age < 3):
             self._clear_signal()
             return
         self._raw_rssi = f"{raw:.1f}"
@@ -300,7 +282,11 @@ class ProximityController(QObject):
 
     def syncConnectionState(self):
         """Keep the native client's connection separate from permission to lock."""
+        if self._walk_connection is not None and self._walk_connection.is_set():
+            self._stop_walk_worker()
+            self._walk_source = self._walk_connection = None
         if not self._closed and self._enabled and self._command == "monitor" and self._process is not None:
+            self._sync_walk_worker()
             self._process.write(b"host-connected 1\n" if self.lock_connection_ready else b"host-connected 0\n")
 
     def pauseForDisconnect(self):
@@ -317,7 +303,7 @@ class ProximityController(QObject):
         """Consume every gesture while locking/locked; enqueue the selected gesture."""
         with self._gesture_guard:
             blocked, token = self._gesture_state
-            if not blocked or self._lock_preparing:
+            if not blocked:
                 if name and name != "empty":
                     self.record_activity("gestures", connection)
             if not blocked:
@@ -346,7 +332,7 @@ class ProximityController(QObject):
         if (source not in {"gestures", "voice"} or self._closed or not self._enabled
                 or self._command != "monitor" or process is None or process is not self._process
                 or revision != self._baseline_revision or not self._baseline_options["enabled"]
-                or not self._baseline_options[source] or (self.gestures_blocked and not self._lock_preparing)
+                or not self._baseline_options[source] or self.gestures_blocked
                 or not 0 <= time.monotonic() - created < 5 or connection.is_set()
                 or (owner is not None and (connection is not owner._disconnect_event
                     or not owner._connected or str(owner._selector).lower() != self._target))):
@@ -480,7 +466,7 @@ class ProximityController(QObject):
             return False
         self._calibration = record
         baseline = record["baseline"]
-        self._timeline.record(dict(baseline=baseline, threshold=baseline - 8))
+        self._timeline.record(dict(baseline=baseline, threshold=baseline - 6))
         return True
 
     def _load_calibration(self):
@@ -490,7 +476,7 @@ class ProximityController(QObject):
             record = {}
         self._calibration = record if self._valid_calibration(record) else {}
         baseline = self._calibration.get("baseline")
-        self._timeline.record(dict(baseline=baseline, threshold=baseline - 8 if baseline is not None else None))
+        self._timeline.record(dict(baseline=baseline, threshold=baseline - 6 if baseline is not None else None))
 
     @Slot()
     def startCalibration(self):
@@ -510,8 +496,7 @@ class ProximityController(QObject):
             self._live_calibration_id = str(uuid4())
             self._live_calibration_cancelling = False
             self._error = ""
-            self._clear_lock_notice()
-            self._timeline.record(dict(state="calibrating", countdown=0, weak_samples=0, reason=""))
+            self._timeline.record(dict(state="calibrating"))
             self._status = "等待下一次 RSSI，开始采集 10 秒…"
             result = self._process.write(f"calibration-start {self._live_calibration_id}\n".encode("ascii"))
             if result is not None and result < 0:
@@ -542,7 +527,7 @@ class ProximityController(QObject):
         self._calibration_status = message
         self._status = message
         if self._timeline.state == "calibrating":
-            self._timeline.record(dict(state="unknown", countdown=0, weak_samples=0, reason=""))
+            self._timeline.record(dict(state="unknown"))
         self._watchdog.start(10000)
         self._sync_baseline_options(force=True)
         self.changed.emit()
@@ -580,16 +565,6 @@ class ProximityController(QObject):
                 and time.monotonic() - self._monitor_received_at < 3):
             return self._reconnect_target
         return ""
-
-    @Slot(str, int)
-    def setOption(self, key, value):
-        if key not in self._values or self._enabled: return
-        candidate = {**self._values, key: value}
-        if not self.valid_options(candidate):
-            self._error = "等待时间超出允许范围"; self.changed.emit(); return
-        self._values = candidate
-        self._settings.setValue("proximity/" + key, value)
-        self._error = ""; self.changed.emit()
 
     @Slot()
     def refresh(self):
@@ -631,9 +606,53 @@ class ProximityController(QObject):
         if not self._enabled or self._closed or self._manually_disconnected: return
         if not self._ready():
             self._status = "需要完成设置"; self.changed.emit(); return
-        v = self._values
-        self._launch("monitor", [self._target, *(str(v[k]) for k in
-                      ("awaySamples", "lostDelay")), str(self._calibration["baseline"])])
+        self._launch("monitor", [self._target, str(self._calibration["baseline"])])
+
+    @Slot(object, object)
+    def attach_walk_source(self, source, connection):
+        if connection is not self.parent()._disconnect_event or connection.is_set():
+            return
+        self._stop_walk_worker()
+        self._walk_source, self._walk_connection = source, connection
+        self._sync_walk_worker()
+
+    @property
+    def reserves_walk_imu(self):
+        return (self._enabled and self._command == "monitor" and self._walk_source is not None
+                and self._walk_connection is not None and not self._walk_connection.is_set()
+                and getattr(self._walk_source, "ring_family", "") != "R1")
+
+    def _stop_walk_worker(self):
+        if self._walk_worker is not None:
+            if self._walk_source is not None:
+                self._walk_source.walk_observer = None
+            self._walk_worker.close()
+            self._walk_worker = None
+
+    def _sync_walk_worker(self):
+        source, connection = self._walk_source, self._walk_connection
+        if (not self._walk_epoch or not self.lock_connection_ready or source is None
+                or connection is not self.parent()._disconnect_event or connection.is_set()
+                or getattr(source, "ring_family", "") == "R1"):
+            self._stop_walk_worker()
+        elif self._walk_worker is None:
+            from .walk_worker import WalkWorker
+            self._walk_worker = WalkWorker(self._walkScore.emit)
+            source.walk_observer = self._walk_worker.submit
+            self.walkStreamStarted.emit()
+
+    @Slot(object, object, object, object)
+    def _send_walk_score(self, worker, ms, score, end):
+        if (worker is not self._walk_worker or not self._walk_epoch or self._process is None
+                or self._walk_connection.is_set() or not self.lock_connection_ready or self.calibrating):
+            return
+        if ms == 0:
+            self._error = "5 秒步态模型加载或推理失败"
+            self._status = self._error
+            self._stop_failed_operation()
+            return
+        if time.monotonic_ns() // 1_000_000 - ms <= 1500:
+            self._process.write(f"walk {self._walk_epoch} {ms} {end or 0} {score if score is not None else -1}\n".encode("ascii"))
 
     def _launch(self, command, args=()):
         if self._closed: return
@@ -645,8 +664,7 @@ class ProximityController(QObject):
         self._last_monitor_state = None
         self._monitor_logged_at = 0.0
         self._error = ""; self._command = command
-        self._timeline.record(dict(state="calibrating" if command == "calibrate" else "unknown" if command == "monitor" else "paused",
-                                   required=self._values["awaySamples"], countdown=0, weak_samples=0, reason=""))
+        self._timeline.record(dict(state="calibrating" if command == "calibrate" else "unknown" if command == "monitor" else "paused"))
         self._status = ("正在启动距离监测…" if command == "monitor" else
                         "正在连接戒指，连接后开始采集 10 秒…" if command == "calibrate" else "正在检查或设置…")
         proc = self._factory(self); self._process = proc
@@ -694,6 +712,37 @@ class ProximityController(QObject):
                 return
             if self._live_calibration_cancelling or self._calibration_complete:
                 return
+        if self._command == "monitor" and kind == "walk_epoch":
+            self._stop_walk_worker()
+            self._walk_score_count = 0
+            self._walk_peak_score = None
+            self._walk_epoch = str(message.get("epoch", ""))
+            self._timeline.record_walk(None, False, False, False, self._timeline.clockNow())
+            self._sync_walk_worker()
+            return
+        if self._command == "monitor" and kind == "walk_score":
+            score = message.get("score")
+            if self._timeline.valid_number(score) and 0 <= score <= 1:
+                self._walk_score_count += 1
+                if self._walk_peak_score is None or score > self._walk_peak_score:
+                    self._walk_peak_score = score
+            self._timeline.record_walk(score, message.get("walking"), message.get("away"),
+                                       message.get("approach"), message["uptime"] * 1000)
+            return
+        if self._command == "monitor" and kind == "walk_decision":
+            fields = {k: message[k] for k in (
+                "phase", "reason", "band_start_ms", "last_positive_ms", "decision_ms", "imu_end_ms",
+                "score", "score_threshold", "window_start_ms", "window_end_ms", "rssi_sample_ms", "rssi_group_ms",
+                "wake_window_start_ms", "wake_rssi_group_ms", "wake_rssi_dbm",
+                "away", "rising", "near", "approach", "near_threshold_dbm", "wake_reason",
+                "median_drop_db", "end_separation_db", "last_step_db",
+            ) if k in message}
+            levels = message.get("rssi_dbm")
+            if isinstance(levels, list):
+                fields["rssi_count"] = len(levels)
+                fields["rssi_dbm"] = levels
+            self.diagnostic.emit({"action": kind, **fields})
+            return
         if kind == "signal_trace" and self._command == "monitor":
             self._trace_protocol = True
             sample_id = message.get("sample_id")
@@ -702,17 +751,11 @@ class ProximityController(QObject):
                 self._trace_sample_id = sample_id
             elif type(sample_id) is not int:
                 self._trace_sample_id = None  # A reconnect restarts the helper's sample counter.
-            trace_at = None
-            native_time = message.get("trace_uptime")
-            if self._timeline.valid_number(native_time):
-                if self._trace_clock_offset is None:
-                    self._trace_clock_offset = self._timeline.clockNow() - native_time * 1000
-                trace_at = native_time * 1000 + self._trace_clock_offset
+            stamp = message.get("sample_uptime" if new_sample and "sample_uptime" in message else "trace_uptime")
             self._timeline.record(dict(
-                state=message.get("signal_state"), baseline=message.get("baseline"), threshold=message.get("lock"),
-                raw=message.get("raw_rssi"), smoothed=message.get("decision_rssi"),
-                weak_samples=message.get("lock_departure_samples"), required=message.get("required_departure_samples"),
-                countdown=message.get("lock_countdown_seconds"), reason=message.get("lock_reason", "")), sample=new_sample, at=trace_at)
+                state=message.get("signal_state"), baseline=message.get("baseline"), threshold=message.get("near"),
+                raw=message.get("raw_rssi"), smoothed=message.get("decision_rssi")), sample=new_sample,
+                at=stamp * 1000 if self._timeline.valid_number(stamp) else None)
             return
         if kind == "baseline_updated" and self._command == "monitor" and self._enabled and not self.calibrating:
             if (message.get("revision") != self._baseline_revision
@@ -727,22 +770,19 @@ class ProximityController(QObject):
             if not self._save_calibration(record):
                 return
             baseline = record["baseline"]
-            self._thresholds.update(baseline=baseline, lock=baseline - 8, unlock=baseline - 4)
-            self._calibration_status = "已根据所选操作更新基线和靠近、远离阈值"
-            self.diagnostic.emit({"action": kind, "baseline": baseline, "lock": baseline - 8,
-                                  "unlock": baseline - 4, "sources": record["sources"],
+            self._thresholds.update(baseline=baseline, unlock=baseline - 6)
+            self._calibration_status = "已根据所选操作更新桌前基线和靠近门槛"
+            self.diagnostic.emit({"action": kind, "baseline": baseline, "unlock": baseline - 6, "sources": record["sources"],
                                   "samples": len(record["samples"]), "duration_seconds": record["duration_seconds"]})
             self.changed.emit(); return
         if kind == "return_wake" and self._command == "monitor":
+            if message.get("success"):
+                self._timeline.record(dict(marker="wake"), at=message.get("uptime", time.monotonic()) * 1000)
             self.diagnostic.emit({"action": "return_wake", "success": bool(message.get("success")),
                                   "result": message.get("result"),
-                                  **{k: message[k] for k in ("owned", "unlock_ready", "return_to_wake_ms") if k in message}})
+                                  **{k: message[k] for k in ("owned", "unlock_ready", "return_to_wake_ms",
+                                                             "decision_ms", "band_start_ms") if k in message}})
             return  # Display wake does not change lock ownership or gesture state.
-        if kind == "return_confirmed" and self._command == "monitor":
-            self.diagnostic.emit({"action": kind, "decision_rssi": message.get("decision_rssi"),
-                                  "threshold": message.get("threshold"),
-                                  **{k: message[k] for k in ("signal_source", "smoothed_rssi") if k in message}})
-            return
         if kind == "calibration_progress" and self.calibrating:
             self._calibration_elapsed = max(0, min(10, float(message.get("elapsed", 0))))
             self._calibration_samples = int(message.get("samples", 0))
@@ -767,8 +807,7 @@ class ProximityController(QObject):
             self._calibration_complete = True
             self._calibration_elapsed = 10.0
             self._calibration_samples = len(record["samples"])
-            self._thresholds.update(baseline=record["baseline"], lock=record["baseline"] - 8,
-                                    unlock=record["baseline"] - 4)
+            self._thresholds.update(baseline=record["baseline"], unlock=record["baseline"] - 6)
             self._status = "校准已保存，重连和重启后沿用"
             if self._live_calibration_id:
                 sent = proc.write(f"calibration-accept {self._live_calibration_id}\n".encode("ascii"))
@@ -776,12 +815,12 @@ class ProximityController(QObject):
                     self._error = "校准已保存，但监测通信中断；请重新开启距离监测"
                     self._stop()
             self.changed.emit(); return
-        if kind in {"prepare_lock", "locked", "unlocked", "unlock_attempt", "error"}:
+        if kind in {"lock_trigger", "locked", "unlocked", "unlock_attempt", "error"}:
             self.diagnostic.emit({"action": kind, "error": str(message.get("error", ""))[:250],
                                   "reason": str(message.get("reason", ""))[:80],
+                                  **{k: message[k] for k in ("decision_ms", "band_start_ms") if k in message},
                                   "lock": message.get("lock"), "unlock": message.get("unlock")})
         if kind == "monitor":
-            self._update_lock_notice(message)
             self._monitor_received_at = time.monotonic()
             self._input_resume_allowed = (message.get("locked") is False and not message.get("lock_pending")
                                           and bool(message.get("permission")) and not message.get("error"))
@@ -794,22 +833,22 @@ class ProximityController(QObject):
             except ValueError:
                 token = ""
             self._gesture_state = (bool(message.get("locked") or message.get("lock_pending")), token)
-            self._lock_preparing = message.get("locked") is False and bool(message.get("lock_pending"))
             if not token:
                 self._claimed_token = ""
             self._thresholds = {k: message.get(k) for k in
-                                ("thresholds_ready", "baseline", "lock", "unlock", "calibration_samples", "calibration_window",
-                                 "calibration_active", "rssi_samples", "raw_rssi", "disconnect_evidence")}
-            for key in ("activity_calibration_samples", "activity_calibration_active", "activity_calibration_sources",
-                        "activity_lock_protected"):
-                self._thresholds[key] = message.get(key)
+                                ("thresholds_ready", "baseline", "unlock", "calibration_samples", "calibration_window",
+                                 "calibration_active", "rssi_samples", "raw_rssi", "activity_calibration_samples",
+                                 "activity_calibration_active", "activity_calibration_sources")}
             self._sync_baseline_options()
         if kind == "calibration_reset":
             self.diagnostic.emit({"action": kind})
             return
         if kind == "calibration_sample":
-            self.diagnostic.emit({"action": kind, **{k: message.get(k) for k in
-                                  ("raw_rssi", "decision_rssi", "collecting", "lock", "unlock", "sample_interval_seconds")}})
+            fields = {k: message.get(k) for k in
+                      ("raw_rssi", "decision_rssi", "collecting", "lock", "unlock", "sample_interval_seconds")}
+            if self._timeline.valid_number(message.get("uptime")):
+                fields["sample_ms"] = int(message["uptime"] * 1000)
+            self.diagnostic.emit({"action": kind, **fields})
             if self._command in ("monitor", "calibrate"):
                 self._signal_from_samples = True
                 self._update_signal(message.get("raw_rssi"), message.get("decision_rssi"))
@@ -830,30 +869,37 @@ class ProximityController(QObject):
             if kind == "monitor":
                 fingerprint = tuple(message.get(k) for k in
                                     ("connected", "armed", "permission", "state", "error", "owned", "locked",
-                                     "locking_enabled", "activity_lock_protected", "awaiting_return", "return_confirmed", "reconnect_allowed", "gesture_eligible", "gesture_ready", "unlock_ready"))
+                                     "locking_enabled", "reconnect_allowed", "gesture_eligible", "gesture_ready", "unlock_ready"))
                 now = time.monotonic()
                 if fingerprint != self._last_monitor_state or now - self._monitor_logged_at >= 10:
                     self._last_monitor_state = fingerprint; self._monitor_logged_at = now
                     self.diagnostic.emit({"action": "monitor_state", "connected": bool(message.get("connected")),
                                           "armed": bool(message.get("armed")), "permission": self._permission,
+                                          "walk_score_count": self._walk_score_count, "walk_peak_score": self._walk_peak_score,
                                           "rssi": message.get("rssi"), "state": str(message.get("state", ""))[:100],
                                           "lock": message.get("lock"), "unlock": message.get("unlock"),
                                           "thresholds_ready": bool(message.get("thresholds_ready")),
-                                          "disconnect_evidence": str(message.get("disconnect_evidence", "unknown"))[:20],
                                           **{k: message.get(k) for k in
-                                             ("owned", "locked", "locking_enabled", "activity_lock_protected", "awaiting_return", "return_confirmed", "reconnect_allowed",
-                                              "departure_samples", "required_departure_samples", "rssi_age_seconds",
-                                              "gesture_eligible", "gesture_ready", "unlock_ready", "return_wake_pending")},
+                                             ("owned", "locked", "locking_enabled", "reconnect_allowed",
+                                              "rssi_age_seconds",
+                                              "gesture_eligible", "gesture_ready", "unlock_ready")},
                                           "error": self._error})
+                    self._walk_score_count = 0
+                    self._walk_peak_score = None
                 self._status = str(message.get("state", "正在监测距离"))[:100]
                 if not self._trace_protocol:
                     state = ("locked" if message.get("locked") else "disconnected" if message.get("connected") is False
-                             else "paused" if message.get("error") else "protected" if message.get("activity_lock_protected")
-                             else "locking" if message.get("lock_pending") else "countdown" if message.get("lock_countdown_seconds", 0)
+                             else "paused" if message.get("error")
+                             else "locking" if message.get("lock_pending")
                              else "unknown")
-                    self._timeline.record(dict(state=state, countdown=message.get("lock_countdown_seconds", 0)))
+                    self._timeline.record(dict(state=state))
                 if message.get("locked") and message.get("unlock_ready") and not self._error:
                     self._status = f"手势已连接，请{self.unlockGestureLabel}解锁"
+                if self._walk_source is not None and self._walk_epoch and not message.get("locked") and not self._error:
+                    if getattr(self._walk_source, "ring_family", "") == "R1":
+                        self._status = "当前 R1 连接不提供步态所需的原始 IMU"
+                    elif getattr(self._walk_source, "touchpad_active", False):
+                        self._status = "触摸板正在使用 IMU，停止触摸板后自动恢复步态检测"
                 age = message.get("rssi_age_seconds")
                 if (message.get("connected") is not True or type(age) not in (int, float)
                         or not math.isfinite(age) or not 0 <= age < 3
@@ -871,73 +917,26 @@ class ProximityController(QObject):
             else:
                 self._status = ("可以开启" if self._target and self._password and self._password_access
                                 and self._permission and self._calibration else "请连接戒指并完成校准及下方设置")
-        elif kind == "prepare_lock" and self._enabled and self._command == "monitor":
-            self._clear_lock_notice()
-            if self.calibrating:
-                proc.write(b"lock-cancel\n")
-                return
-            if not self.lock_connection_ready:
-                self.syncConnectionState()
-                proc.write(b"lock-cancel\n")
-                return
+        elif kind == "lock_trigger" and self._enabled and self._command == "monitor":
             self._input_resume_allowed = False
-            self._lock_preparing = True
             self._gesture_state = (True, "")
-            self._timeline.record(dict(state="locking", reason=message.get("reason", "")))
-            self.lockPreparing.emit()  # Synchronous UI-thread pause before acknowledging the helper.
-            if self._process is proc and self._enabled:
-                proc.write(b"lock-ready\n" if self.lock_connection_ready else b"lock-cancel\n")
+            self._timeline.record(dict(state="locking", marker="lock"), at=message.get("uptime", time.monotonic()) * 1000)
+            self.lockTriggered.emit()
         elif kind == "locked" and self._enabled:
-            self._clear_lock_notice()
             self._input_resume_allowed = False
-            self._lock_preparing = False
             self._gesture_state = (True, "")
             self._timeline.record(dict(state="locked"))
             self.locked.emit()
         elif kind == "unlocked" and self._enabled:
-            self._clear_lock_notice()
             self._input_resume_allowed = True
-            self._lock_preparing = False
             self._monitor_received_at = time.monotonic()
             self._gesture_state = (False, "")
-            self._timeline.record(dict(state="unknown", countdown=0, weak_samples=0, reason=""))
+            self._timeline.record(dict(state="unknown"))
             self.unlocked.emit()
         elif kind == "error":
-            self._clear_lock_notice()
             self._timeline.record(dict(state="paused"))
             self._error = str(message.get("error", "距离监测异常"))[:250]
         self.changed.emit()
-
-    def _update_lock_notice(self, message):
-        # Display the helper's authoritative clock; the HUD never initiates a lock.
-        if (self.calibrating or not self._enabled or self._command != "monitor" or message.get("locked") is not False
-                or not message.get("permission") or not message.get("connected")
-                or not message.get("locking_enabled") or message.get("error")):
-            self._clear_lock_notice()
-            return
-        seconds = message.get("lock_countdown_seconds", 0)
-        if type(seconds) is not int or not 0 <= seconds <= 5:
-            self._clear_lock_notice()
-            return
-        if seconds > 0 and not message.get("lock_pending"):
-            self._set_lock_notice("countdown", seconds)
-            # Hide a stale HUD if status updates stop before the process watchdog.
-            self._lock_notice_timer.start(2500)
-        elif message.get("lock_pending"):
-            self._clear_lock_notice()
-        elif self._lock_notice_state == "countdown":
-            self._set_lock_notice("cancelled")
-            self._lock_notice_timer.start(1800)
-
-    def _set_lock_notice(self, state, seconds=0):
-        if (state, seconds) == (self._lock_notice_state, self._lock_countdown_seconds):
-            return
-        self._lock_notice_state, self._lock_countdown_seconds = state, seconds
-        self.lockNoticeChanged.emit()
-
-    def _clear_lock_notice(self):
-        self._lock_notice_timer.stop()
-        self._set_lock_notice("")
 
     def _finished(self, proc, code):
         if proc is not self._process: return
@@ -958,9 +957,10 @@ class ProximityController(QObject):
             return
         self._process = None; self._command = ""; self._watchdog.stop(); proc.deleteLater()
         if command == "monitor":
-            self._clear_lock_notice()
             self._clear_signal()
             self._timeline.record(dict(state="paused"))
+            self._walk_epoch = ""
+            self._stop_walk_worker()
             self._status = "距离监测已停止"
             self._error = self._error or "监测组件已退出，请关闭后重新开启此功能"
         elif code != 0:
@@ -985,17 +985,18 @@ class ProximityController(QObject):
         self._stop_failed_operation()
 
     def _stop(self):
+        self._walk_score_count = 0
+        self._walk_peak_score = None
         self._live_calibration_id = ""
         self._live_calibration_cancelling = False
-        self._clear_lock_notice()
+        self._walk_epoch = ""
+        self._stop_walk_worker()
         self._clear_signal()
         self._signal_from_samples = False
         self._trace_protocol = False
         self._trace_sample_id = None
-        self._trace_clock_offset = None
-        self._timeline.record(dict(state="paused", countdown=0, weak_samples=0, reason=""))
+        self._timeline.record(dict(state="paused"))
         self._input_resume_allowed = False
-        self._lock_preparing = False
         self._gesture_state = (False, "")
         self._claimed_token = ""
         self._reconnect_target = ""

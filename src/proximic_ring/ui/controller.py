@@ -920,7 +920,9 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
         self._touchpad.sourceReady.connect(self._firmware_update.attach)
         self._touchpad.sourceReady.connect(self._apply_ring_microphone_availability)
         self._proximity.diagnostic.connect(lambda info: self._event_log("PROXIMITY", **info))
-        self._proximity.lockPreparing.connect(self._pause_inputs_for_lock)
+        self._touchpad.sourceReady.connect(self._proximity.attach_walk_source, Qt.QueuedConnection)
+        self._proximity.walkStreamStarted.connect(self._yield_touchpad_for_walking)
+        self._proximity.lockTriggered.connect(self._pause_inputs_for_lock)
         self._proximity.locked.connect(self._pause_inputs_for_lock)
         self._proximity.changed.connect(self._restore_input_preferences)
         self._touchpad.changed.connect(self._restore_input_preferences)
@@ -4399,6 +4401,12 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
         self._event_log("INPUT_PREFERENCE", setting=key, enabled=enabled)
 
     @Slot()
+    def _yield_touchpad_for_walking(self):
+        if self._touchpad.active:
+            self._input_restore_pending.add("touchpad/enabled")
+            self._touchpad.stop("已将 IMU 切换到步态检测")
+
+    @Slot()
     def _pause_inputs_for_lock(self) -> None:
         if (self._input_suspending_for_lock
                 or (self._input_paused_for_lock and not self._recognition_enabled and not self._touchpad.active)):
@@ -4440,7 +4448,7 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
             self._input_restore_pending.remove("input/voiceEnabled")
             if self._bool_setting("input/voiceEnabled", False):
                 self.startRecognition(remember=False)
-        if "touchpad/enabled" in self._input_restore_pending:
+        if "touchpad/enabled" in self._input_restore_pending and not self._proximity.reserves_walk_imu:
             enabled = self._bool_setting("touchpad/enabled", True)
             if (not enabled or not self._touchpad.supported or not self._touchpad.automaticStartAllowed
                     or (self._touchpad.available and not self._touchpad.busy)):

@@ -130,6 +130,10 @@ class RingAudioSource(AudioSource):
         self.timeout_s = float(timeout_s)
         self.encoding = encoding
         self.data_root = Path(data_root)
+        self.walk_observer = None
+        self._walk_owns_imu = False
+        self._walk_touchpad_starting = False
+        self._walk_control = None
         self.imu_observer = imu_observer
         self.imu_sample_observer = imu_sample_observer
         self.gesture_observer = gesture_observer
@@ -1030,6 +1034,7 @@ class RingAudioSource(AudioSource):
                 battery_poll_enabled=False,
                 connection_backend=_connection_backend(),
             )
+        walk_task = None
         battery_refresh_task: asyncio.Task[None] | None = None
         recording_sync_task: asyncio.Task[None] | None = None
 
@@ -1088,6 +1093,8 @@ class RingAudioSource(AudioSource):
                 return
             await self._start_touchpad(session)
             await self._start_imu_best_effort(session)
+            if self.ring_family != "R1" and sys.platform == "darwin":
+                walk_task = asyncio.create_task(self._walk_stream(session))
 
             if not self.audio_enabled:
                 # Start with MIC off, but retain the same loop for a later
@@ -1293,6 +1300,11 @@ class RingAudioSource(AudioSource):
             with self._unbind_lock:
                 self._touchpad_endpoint = None
                 unbind_request = self._unbind_request
+            if walk_task is not None:
+                walk_task.cancel()
+                await asyncio.gather(walk_task, return_exceptions=True)
+                session.on_walk_packet = None
+                self._walk_owns_imu = False
             requests = list(self._touchpad_requests)
             for task in requests:
                 task.cancel()
@@ -1465,10 +1477,18 @@ class RingAudioSource(AudioSource):
             if on_stopped is not None:
                 on_stopped(error)
         try:
+            self._walk_touchpad_starting = True
+            if self._walk_control is not None:
+                async with self._walk_control:
+                    if self._walk_owns_imu:
+                        await session.imu_off()
+                        self._walk_owns_imu = False
             await session.touchpad_on(**options, on_stopped=stopped)
         except BaseException:
             release()
             raise
+        finally:
+            self._walk_touchpad_starting = False
 
     async def _start_touchpad(self, session) -> None:
         """Opt-in typed events on the existing BLE loop; no OS mouse injection."""
@@ -1489,6 +1509,28 @@ class RingAudioSource(AudioSource):
         except Exception as exc:
             stopped(exc)
             raise RuntimeError(f"Ring touchpad startup failed: {exc}") from exc
+
+    async def _walk_stream(self, session):
+        # The existing BLE loop owns all START/STOP commands, including touchpad takeovers.
+        self._walk_control = asyncio.Lock()
+        while not self._stop.is_set():
+            try:
+                async with self._walk_control:
+                    observer = self.walk_observer
+                    session.on_walk_packet = observer
+                    if observer is None and self._walk_owns_imu:
+                        await session.imu_off()
+                        self._walk_owns_imu = False
+                    elif (observer and not session.imu_active and not session.touchpad_active
+                          and not session.quaternion_active and not self._walk_touchpad_starting):
+                        # Use six-axis mode so Ringo8F56 keeps reporting firmware gestures.
+                        await session.imu_on(gyro_hz=200, accel_hz=200, accel_fs=16,
+                                             frames_per_packet=10, lp=False, record=False)
+                        self._walk_owns_imu = True
+            except Exception as error:
+                print(f"Walk IMU unavailable: {error}")
+                await asyncio.sleep(3)
+            await asyncio.sleep(0.25)
 
     async def _start_imu_best_effort(self, session) -> None:
         """Start the shared IMU stream, but never fail the audio session."""

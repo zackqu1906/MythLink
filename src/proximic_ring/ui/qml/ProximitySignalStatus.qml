@@ -8,8 +8,8 @@ ColumnLayout {
     property string namePrefix: "proximityLive"
     property bool showChart: false
     readonly property var calibrationBaseline: controller.savedCalibration.baseline
-    readonly property var lockThreshold: typeof controller.learnedThresholds.lock === "number"
-        ? controller.learnedThresholds.lock : typeof calibrationBaseline === "number" ? calibrationBaseline - 8 : undefined
+    readonly property var nearThreshold: typeof controller.learnedThresholds.unlock === "number"
+        ? controller.learnedThresholds.unlock : typeof calibrationBaseline === "number" ? calibrationBaseline - 6 : undefined
     spacing: 10
     FigmaTheme { id: theme }
 
@@ -27,9 +27,9 @@ ColumnLayout {
         Repeater {
             model: [
                 { key: "Raw", title: "当前 RSSI · 原始", value: panel.controller.rawRssi === "—" ? "—" : panel.controller.rawRssi + " dBm" },
-                { key: "Smoothed", title: "判断 RSSI · 平滑", value: panel.controller.rssi === "—" ? "—" : panel.controller.rssi + " dBm" },
+                { key: "WalkScore", title: "走路分数 · 5 秒", value: panel.controller.signalTimeline.scoreLabel },
                 { key: "Baseline", title: "校准基线 · 桌前", value: panel.dbm(panel.calibrationBaseline) },
-                { key: "Threshold", title: "远离阈值 · 基线 − 8", value: panel.dbm(panel.lockThreshold) }
+                { key: "Threshold", title: "靠近门槛 · 基线 − 6", value: panel.dbm(panel.nearThreshold) }
             ]
             ColumnLayout {
                 required property var modelData
@@ -53,8 +53,7 @@ ColumnLayout {
     Label {
         objectName: panel.namePrefix + "Decision"
         Layout.fillWidth: true; Layout.preferredWidth: 1
-        text: "信号每次回传时刷新。平滑值连续 " + panel.controller.options.awaySamples
-            + " 次低于远离阈值后，进入 5 秒锁屏倒计时；近期操作会暂缓锁屏。"
+        text: "走路分数 ≥ 0.83 时标黄。锁屏取该 5 秒窗口内最后 4 个 RSSI 读数。后两个的中位数比前两个低至少 2 dB，且后两个的最强值比前两个的最弱值低至少 2 dB 时锁屏。亮屏检查窗口最后 4 秒的 RSSI，信号回升并达到靠近门槛时亮屏。"
         color: theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
     }
     Label {

@@ -6,21 +6,21 @@ ColumnLayout {
     id: chart
     required property var controller
     readonly property var timeline: controller.signalTimeline
-    readonly property var points: timeline.points
+    property var points: []
+    property bool following: true
+    property real liveTime: timeline.clockNow()
     property real viewNow: timeline.clockNow()
     property real lower: -90
     property real upper: -40
-    readonly property real windowMs: 60000
+    readonly property real windowMs: spanSelect.currentIndex === 0 ? 15000 : spanSelect.currentIndex === 1 ? 30000 : 60000
     readonly property bool animating: motion.running
-    readonly property string rawColor: "#ADB8CA"
-    readonly property string smoothedColor: "#315BDC"
+    readonly property string rawColor: "#268367"
     readonly property string baselineColor: "#299173"
     readonly property string thresholdColor: "#D99723"
     readonly property var series: [
         {key:"raw", label:"原始 RSSI", color:rawColor},
-        {key:"smoothed", label:"平滑 RSSI", color:smoothedColor},
         {key:"baseline", label:"校准基线", color:baselineColor},
-        {key:"threshold", label:"远离阈值", color:thresholdColor}
+        {key:"threshold", label:"靠近门槛", color:thresholdColor}
     ]
     // Rebuild only when telemetry changes; pointer motion searches this cache.
     readonly property var samples: points.filter(function(point) { return point.sample })
@@ -30,21 +30,21 @@ ColumnLayout {
     FigmaTheme { id: theme }
 
     function stateColor(state) {
-        if (state === "away") return "#CA8A17"
-        if (state === "countdown" || state === "locking") return "#D95536"
+        if (state === "locking") return "#D95536"
         if (state === "locked") return "#BC354C"
-        if (state === "protected") return "#258A89"
         if (state === "calibrating") return "#8663BC"
         if (state === "normal") return "#315BDC"
         return "#8A96A8"
     }
     function refresh() {
-        viewNow = timeline.clockNow()
+        liveTime = timeline.clockNow()
+        if (following) viewNow = liveTime
+        points = timeline.window(viewNow - windowMs, viewNow)
         var low = Infinity, high = -Infinity
         for (var i = 0; i < points.length; ++i) {
             var point = points[i]
             if (point.time < viewNow - windowMs) continue
-            var values = [point.raw, point.smoothed, point.baseline, point.threshold]
+            var values = [point.raw, point.baseline, point.threshold]
             for (var j = 0; j < values.length; ++j) {
                 if (typeof values[j] !== "number") continue
                 low = Math.min(low, values[j]); high = Math.max(high, values[j])
@@ -78,10 +78,7 @@ ColumnLayout {
     }
     function reading(value) { return typeof value === "number" ? value.toFixed(1) : "—" }
     function describe(point) {
-        if (point.state === "away") return "弱信号确认 " + point.weak_samples + " / " + point.required
-        if (point.state === "countdown") return "远离已确认 · " + point.countdown + " 秒后锁屏"
-        if (point.state === "locked") return point.reason === "weak_signal" ? "已锁屏 · 远离触发" : "已锁屏 · 系统或手动"
-        return ({normal:"未达到远离条件", protected:"操作保护中", calibrating:"手动校准中",
+        return ({normal:"未达到远离条件", calibrating:"手动校准中",
                  locking:"正在锁屏", disconnected:"已断连", stale:"等待新读数", paused:"监测已暂停", unknown:"等待判定"})[point.state] || ""
     }
 
@@ -96,14 +93,24 @@ ColumnLayout {
                 id: stateText
                 objectName: "proximityChartState"
                 anchors.centerIn: parent
-                text: chart.timeline.stateLabel; color: parent.stateDot; font.pixelSize: 12
+                text: chart.controller.enabled && chart.controller.status.indexOf("IMU") >= 0 ? chart.controller.status : chart.timeline.stateLabel; color: parent.stateDot; font.pixelSize: 12
             }
         }
         Item { Layout.fillWidth: true }
-        Label { text: "最近 60 秒"; color: theme.muted; font.pixelSize: 11 }
+        ComboBox {
+            id: spanSelect
+            model: ["15 秒", "30 秒", "60 秒"]
+            currentIndex: 2
+            onActivated: chart.refresh()
+        }
+        Button {
+            objectName: "proximityChartPause"
+            text: chart.following ? "暂停图表" : "回到实时"
+            onClicked: { chart.following = !chart.following; chart.refresh() }
+        }
     }
     Rectangle {
-        Layout.fillWidth: true; implicitHeight: 180
+        Layout.fillWidth: true; implicitHeight: chart.width < 680 ? 136 : 180
         color: "#F7F9FD"; radius: 8
         Canvas {
             id: plot
@@ -129,25 +136,26 @@ ColumnLayout {
                 }
                 for (var column = 0; column <= 4; ++column) {
                     ctx.textAlign = column === 0 ? "left" : column === 4 ? "right" : "center"
-                    ctx.fillText(column === 4 ? "现在" : (60 - column * 15) + "s", left + (right - left) * column / 4, height - 7)
+                    ctx.fillText(chart.following && column === 4 ? "现在" : "−" + Math.round((chart.liveTime - start - chart.windowMs * column / 4) / 1000) + "s", left + (right - left) * column / 4, height - 7)
                 }
                 var rows = chart.points
                 ctx.save(); ctx.beginPath(); ctx.rect(left, top, right - left, bottom - top); ctx.clip()
-                // Each band and step uses its captured values, never today's baseline.
-                for (var k = 0; k < rows.length; ++k) {
-                    var point = rows[k], end = k + 1 < rows.length ? rows[k + 1].time : chart.viewNow
-                    if (end < start) continue
-                    var a = Math.max(left, x(point.time)), b = Math.min(right, x(end))
-                    if (point.state === "away" || point.state === "countdown" || point.state === "locking" || point.state === "locked" || point.state === "protected" || point.state === "calibrating") {
-                        ctx.fillStyle = chart.stateColor(point.state)
-                        if (point.state === "protected" || point.state === "calibrating") {
-                            ctx.globalAlpha = 0.08
-                            ctx.fillRect(a, top, b - a, bottom - top)
-                        }
-                        ctx.globalAlpha = 0.7
-                        ctx.fillRect(a, bottom - 3, b - a, 3); ctx.globalAlpha = 1
-                    }
+                // A positive score colors its decision interval, never the preceding 5 s input.
+                var previousPrediction = null
+                function band(p, end) {
+                    if (!p.walking) return
+                    ctx.fillStyle = p.away ? "#F5A64D" : "#F4D75E"
+                    ctx.globalAlpha = 0.45
+                    ctx.fillRect(x(p.time), top, x(Math.min(end, p.time + 450)) - x(p.time), bottom - top)
+                    ctx.globalAlpha = 1
                 }
+                for (var k = 0; k < rows.length; ++k) {
+                    var point = rows[k]
+                    if (!point.prediction) continue
+                    if (previousPrediction) band(previousPrediction, point.time)
+                    previousPrediction = point
+                }
+                if (previousPrediction) band(previousPrediction, chart.viewNow)
                 // Draw series above the bands at full opacity with fixed colors.
                 function stepLine(key, color, dash) {
                     ctx.strokeStyle = color; ctx.lineWidth = 1.4; ctx.setLineDash(dash)
@@ -180,21 +188,18 @@ ColumnLayout {
                         ctx.beginPath(); ctx.arc(x(previous.time), y(previous[key]), emphasized ? 3 : 1.5, 0, 2 * Math.PI); ctx.fill()
                     }
                 }
-                signalLine("raw", chart.rawColor, false)
-                signalLine("smoothed", chart.smoothedColor, true)
-                var previousState = ""
+                signalLine("raw", chart.rawColor, true)
                 for (var m = 0; m < rows.length; ++m) {
                     var event = rows[m]
-                    if (event.state !== previousState && (event.state === "countdown" || event.state === "locked")) {
+                    if (event.marker === "lock" || event.marker === "wake") {
                         var at = x(event.time)
                         if (at >= left && at <= right) {
-                            ctx.strokeStyle = chart.stateColor(event.state); ctx.globalAlpha = 0.5
+                            ctx.strokeStyle = (event.marker === "lock" ? "#B13B40" : "#27766A"); ctx.globalAlpha = 0.5
                             ctx.beginPath(); ctx.moveTo(at, top); ctx.lineTo(at, bottom); ctx.stroke(); ctx.globalAlpha = 1
-                            ctx.fillStyle = chart.stateColor(event.state); ctx.textAlign = at > right - 65 ? "right" : "left"
-                            ctx.fillText(event.state === "locked" ? "已锁屏" : "远离 · 倒计时", at, top + (event.state === "locked" ? 23 : 10))
+                            ctx.fillStyle = (event.marker === "lock" ? "#B13B40" : "#27766A"); ctx.textAlign = at > right - 65 ? "right" : "left"
+                            ctx.fillText(event.marker === "lock" ? "触发锁屏" : "靠近亮屏", at, top + (event.state === "locked" ? 23 : 10))
                         }
                     }
-                    previousState = event.state
                 }
                 ctx.restore()
             }
@@ -206,6 +211,19 @@ ColumnLayout {
             objectName: "proximityChartInspectionArea"
             x: 38; y: 12; width: parent.width - 50; height: parent.height - 37
             clip: true
+            WheelHandler {
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                onWheel: function(event) {
+                    const delta = event.angleDelta.x || event.angleDelta.y
+                    if (!delta) return
+                    chart.following = false
+                    chart.liveTime = chart.timeline.clockNow()
+                    const earliest = Math.min(chart.liveTime, chart.timeline.oldest + chart.windowMs)
+                    chart.viewNow = Math.min(chart.liveTime, Math.max(earliest, chart.viewNow - delta * chart.windowMs / 1200))
+                    chart.refresh()
+                    event.accepted = true
+                }
+            }
             HoverHandler { id: inspection; cursorShape: Qt.CrossCursor }
             Item {
                 visible: chart.inspected !== null
@@ -225,6 +243,25 @@ ColumnLayout {
                 }
             }
         }
+    }
+    RowLayout {
+        Layout.fillWidth: true
+        Label { text: "历史"; color: theme.muted; font.pixelSize: 12 }
+        Slider {
+            id: history
+            objectName: "proximityChartHistory"
+            Accessible.name: "浏览历史折线图"
+            Layout.fillWidth: true
+            from: Math.min(chart.timeline.oldest + chart.windowMs, chart.liveTime)
+            to: Math.max(from + 1, chart.liveTime)
+            value: chart.viewNow
+            onMoved: {
+                chart.following = false
+                chart.viewNow = value
+                chart.refresh()
+            }
+        }
+        Label { text: "黄色 走路   橙色 走路且远离"; color: theme.muted; font.pixelSize: 12 }
     }
     // Reserve space for inspection: no popup over the chart, live values or
     // settings, and no layout shift when entering/leaving the plot.
@@ -276,12 +313,15 @@ ColumnLayout {
             }
         }
     }
-    Connections { target: chart.timeline; function onChanged() { chart.refresh() } }
-    FrameAnimation {
+    Timer {
         id: motion
-        running: chart.visible && chart.points.length > 0
-            && (chart.controller.enabled || chart.controller.calibrating || chart.viewNow - chart.points[chart.points.length - 1].time < chart.windowMs)
-        onTriggered: { chart.viewNow = chart.timeline.clockNow(); plot.requestPaint() }
+        interval: 125; repeat: true
+        running: chart.visible && chart.following && (chart.controller.enabled || chart.controller.calibrating)
+        onTriggered: chart.refresh()
+    }
+    Connections {
+        target: chart.timeline
+        function onChanged() { if (chart.visible && chart.following && !motion.running) chart.refresh() }
     }
     onVisibleChanged: if (visible) refresh()
     Component.onCompleted: refresh()

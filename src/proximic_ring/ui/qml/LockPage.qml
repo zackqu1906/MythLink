@@ -172,23 +172,11 @@ UiScrollView {
         id: advanced
         objectName: "lockAdvancedDialog"
         parent: Overlay.overlay; anchors.centerIn: parent; popupType: Popup.Item
-        width: Math.min(720, parent.width - 48); height: Math.min(633, parent.height - 48)
+        width: Math.min(720, parent.width - 48); height: Math.min(implicitHeight, parent.height - 48)
         padding: 24; title: "高级设置"; modal: true
         background: Rectangle { color: theme.surface; radius: 12; border.color: theme.line }
         contentItem: ColumnLayout {
             spacing: 16
-            Label { Layout.fillWidth: true; text: "自动锁屏 · 更改自动保存，启用功能后生效。"; color: theme.muted; font.pixelSize: 14 }
-            Label { text: "距离判定"; color: theme.text; font.pixelSize: 18; font.weight: Font.Medium }
-            Repeater {
-                model: [{key:"awaySamples",title:"离开确认次数",description:"连续检测到弱信号后，再确认离开。",min:1,max:60}, {key:"lostDelay",title:"断连确认时长",description:"断连不锁屏，此时长只影响返回亮屏判断。",min:5,max:120}]
-                RowLayout {
-                    required property var modelData
-                    Layout.fillWidth: true; spacing: 20
-                    ColumnLayout { Layout.fillWidth: true; spacing: 4; Label { text: modelData.title; color: theme.text; font.pixelSize: 16 } Label { Layout.fillWidth: true; text: modelData.description; color: theme.muted; font.pixelSize: 14; wrapMode: Text.Wrap } }
-                    FigmaStepper { unit: modelData.key === "awaySamples" ? " 次" : " 秒"; Layout.preferredWidth: 144; from: modelData.min; to: modelData.max; value: page.proximity.options[modelData.key]; enabled: !page.proximity.enabled; onValueModified: page.proximity.setOption(modelData.key, value) }
-                }
-            }
-            Rectangle { Layout.fillWidth: true; height: 1; color: theme.line }
             Label { text: "自动适应 · 采样来源"; color: theme.text; font.pixelSize: 18; font.weight: Font.Medium }
             Repeater {
                 model: [{key:"keyboardMouse",title:"键盘与鼠标"},{key:"gestures",title:"戒指手势"},{key:"voice",title:"语音输入"}]

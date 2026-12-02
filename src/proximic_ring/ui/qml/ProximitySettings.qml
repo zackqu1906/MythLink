@@ -159,7 +159,7 @@ ColumnLayout {
         description: "选择哪些操作可以用于采集桌前信号，减轻长期漂移的影响。"
         FigmaFormRow {
             title: "根据操作更新基线"
-            description: "开启后，采集所选操作后 3 秒内的信号，最近 120 秒内至少 5 个有效读数、采样跨度至少 2 秒后取中位数更新。键鼠、手势和语音使用相同规则，不限制新旧基线的差值。键鼠操作及已启用的手势、语音证据仍可独立保护 10 秒不因远离锁屏。"
+            description: "开启后，采集所选操作后 3 秒内的信号，最近 120 秒内至少 5 个有效读数、采样跨度至少 2 秒后取中位数更新。键鼠、手势和语音使用相同规则，不限制新旧基线的差值。"
             controlWidth: 48
             FigmaSwitch {
                 objectName: "proximityBaseline_enabled"
@@ -205,8 +205,7 @@ ColumnLayout {
                     ? "请至少开启一种操作来源。"
                 : !pane.controller.enabled ? "开启离开锁屏后开始自动采样；请先完成一次手动校准。"
                 : "本轮有效读数：" + (pane.controller.learnedThresholds.activity_calibration_samples || 0)
-                    + " / 5" + (pane.controller.learnedThresholds.activity_lock_protected ? " · 近期操作保护中" : "")
-                    + "。更新时同时调整靠近阈值（基线 − 4 dB）和远离阈值（基线 − 8 dB），并保存到当前戒指。"
+                    + " / 5。更新时调整靠近门槛（基线 − 6 dB），并保存到当前戒指。"
             color: theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
         }
     }
@@ -254,33 +253,6 @@ ColumnLayout {
         objectName: "proximityAdvancedSettings"
         title: "距离检测"
         visible: pane.showAdvanced
-        description: pane.controller.enabled ? "关闭上方功能后才能调整参数，重新开启后生效。" : "修改自动保存，开启功能后生效。"
-        FigmaFormRow {
-            title: "远离确认次数"
-            description: "连续多次检测到弱信号后确认离开，中间不达标会重新计数。"
-            SpinBox {
-                objectName: "proximity_awaySamples"
-                Layout.fillWidth: true
-                Accessible.name: "远离确认次数"
-                from: 1; to: 60; editable: true
-                enabled: !pane.controller.enabled
-                value: pane.controller.options.awaySamples
-                onValueModified: pane.controller.setOption("awaySamples", value)
-            }
-        }
-        FigmaFormRow {
-            title: "断连后的离开确认"
-            description: "弱信号断连持续达到此时间后，回来时可自动亮屏；断连期间不会锁屏。"
-            SpinBox {
-                objectName: "proximity_lostDelay"
-                Layout.fillWidth: true
-                Accessible.name: "弱信号断连后返回检测等待秒数"
-                from: 5; to: 120; editable: true
-                enabled: !pane.controller.enabled
-                value: pane.controller.options.lostDelay
-                onValueModified: pane.controller.setOption("lostDelay", value)
-            }
-        }
         FigmaFormRow {
             visible: pane.controller.enabled
             title: "当前信号"
@@ -301,8 +273,7 @@ ColumnLayout {
                 horizontalAlignment: Text.AlignRight
                 text: !pane.hasCalibration ? "尚未校准"
                     : "基线 " + Number(pane.controller.savedCalibration.baseline).toFixed(1) + " dBm"
-                      + "\n靠近阈值 ≥ " + Number(pane.controller.savedCalibration.baseline - 4).toFixed(1) + " dBm"
-                      + "\n远离阈值 < " + Number(pane.controller.savedCalibration.baseline - 8).toFixed(1) + " dBm"
+                      + "\n靠近阈值 ≥ " + Number(pane.controller.savedCalibration.baseline - 6).toFixed(1) + " dBm"
                       + "\n" + pane.controller.savedCalibration.samples.length + " 个样本"
                 color: theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
             }
@@ -319,7 +290,7 @@ ColumnLayout {
         }
         Label {
             Layout.fillWidth: true
-            text: "开启功能后，快捷键、菜单、系统空闲和远离锁屏均支持手势解锁。同一枚戒指的手势连接就绪后即可使用，无需先离开再返回。确认离开后，一次有效的近处信号可确认返回，等待手势就绪后单次亮屏；亮屏不会直接解锁。\n\n开启期间保持后台监测，屏幕可以熄灭。合盖或手动睡眠后需先唤醒；重启、注销或切换用户后仍需先使用系统方式登录。完全退出应用后，锁屏与解锁功能停止。"
+            text: "开启功能后，快捷键、菜单、系统空闲和远离锁屏均支持手势解锁。同一枚戒指的手势连接就绪后即可使用，无需先离开再返回。锁屏后，识别到走路、窗口最后 4 秒的信号呈上升趋势并达到靠近门槛时，屏幕会亮起一次。解锁仍需使用所选手势。\n\n开启期间保持后台监测，屏幕可以熄灭。合盖或手动睡眠后需先唤醒；重启、注销或切换用户后仍需先使用系统方式登录。完全退出应用后，锁屏与解锁功能停止。"
             color: theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
         }
     }

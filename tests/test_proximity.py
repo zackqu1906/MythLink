@@ -69,7 +69,7 @@ def test_explicit_opt_in_and_prerequisites(proximity):
     assert not c.enabled
     c.enabled = True
     assert c.enabled and settings.value("proximity/enabled", type=bool)
-    assert c._process.args == ["monitor", c._target, "2", "15", "-64"]
+    assert c._process.args == ["monitor", c._target, "-64"]
     assert "password" not in settings.allKeys()
 
 
@@ -77,14 +77,45 @@ def test_lock_ack_only_after_voice_pause_and_ignore_late_messages(proximity, mon
     monkeypatch.setattr(module.ProximityController, "lock_connection_ready", property(lambda self: True))
     c, _ = proximity; prepare(c); c.enabled = True
     process = c._process; order = []
-    c.lockPreparing.connect(lambda: order.append(("pause", len(process.writes))))
-    process.send(dict(event="prepare_lock"))
-    assert order == [("pause", 0)] and process.writes == [b"lock-ready\n"]
+    c.lockTriggered.connect(lambda: order.append(("pause", len(process.writes))))
+    process.send(dict(event="lock_trigger"))
+    assert order == [("pause", 0)] and process.writes == []
     c.enabled = False
     assert process.killed
-    process.send(dict(event="prepare_lock"))
+    process.send(dict(event="lock_trigger"))
     process.send(dict(event="monitor", state="old", permission=True))
-    assert len(process.writes) == 1 and c.status == "已关闭"
+    assert len(process.writes) == 0 and c.status == "已关闭"
+
+
+def test_walk_decisions_reach_diagnostics_with_complete_rssi_and_quiet_score_summary(proximity):
+    c, _ = proximity
+    prepare(c)
+    c.enabled = True
+    process = c._process
+    logged = []
+    c.diagnostic.connect(logged.append)
+    for score in (0.39, 0.8, 0.48):
+        process.send(dict(event="walk_score", uptime=5, score=score, walking=False, away=False))
+    assert not logged
+    process.send(dict(event="monitor", connected=True, permission=True, locked=False))
+    assert logged[-1]["walk_score_count"] == 3 and logged[-1]["walk_peak_score"] == 0.8
+    levels = [-64.5, -65, -64, -65.5]
+    process.send(dict(event="walk_decision", phase="walk_window", decision_ms=6050,
+                      band_start_ms=5000, window_start_ms=900, window_end_ms=5900,
+                      rssi_sample_ms=[1800, 2850, 3900, 4950], wake_window_start_ms=1900,
+                      wake_rssi_group_ms=[2850, 3900, 4950], wake_rssi_dbm=levels[1:],
+                      rssi_dbm=levels, reason="median_drop_too_small", away=False,
+                      near_threshold_dbm=-70, wake_reason="median_rise_too_small", approach=False, other="ignored"))
+    row = logged[-1]
+    assert row["action"] == "walk_decision" and row["reason"] == "median_drop_too_small"
+    assert row["window_end_ms"] - row["window_start_ms"] == 5000 and row["rssi_count"] == len(levels)
+    assert row["rssi_sample_ms"] == [1800, 2850, 3900, 4950]
+    assert row["wake_window_start_ms"] == 1900 and row["wake_rssi_dbm"] == levels[1:]
+    assert row["rssi_dbm"] == levels and row["near_threshold_dbm"] == -70
+    assert not row["approach"] and row["wake_reason"] == "median_rise_too_small"
+    assert "other" not in row
+    process.send(dict(event="monitor", connected=False, permission=True, locked=False))
+    assert logged[-1]["walk_score_count"] == 0 and logged[-1]["walk_peak_score"] is None
 
 
 def test_password_dialog_is_native_no_secret_in_python(proximity):
@@ -165,19 +196,13 @@ def test_protocol_handles_partial_lines_and_bounds_buffer(proximity):
     assert proc.killed and "通信异常" in c.error
 
 
-def test_threshold_validation_and_follow_main_window_device(proximity):
+def test_follow_main_window_device(proximity):
     c, _ = proximity
-    c.setOption("unlockRSSI", -80)
-    assert "unlockRSSI" not in c.options
-    c.setOption("awaySamples", 12)
-    assert c.options["awaySamples"] == 12
     prepare(c); c.enabled = True
     target = c._target
     c.useDevice("023cb503-2538-4c12-80a2-e4ed8f214fc1", "other")
     assert c._target != target
     assert c._process is None and "校准" in c.error
-    c.setOption("awaySamples", 1)
-    assert c.options["awaySamples"] == 12
 
 
 def test_process_failure_and_status_refresh_never_launch_lock_action(proximity):
@@ -211,11 +236,12 @@ def test_settings_corruption_does_not_break_main_ui(tmp_path, monkeypatch):
     settings.setValue("proximity/awaySamples", "invalid")
     settings.setValue("proximity/lockRSSI", -30)
     c = module.ProximityController(settings=settings, process_factory=Process)
-    assert c.options == dict(awaySamples=2, lostDelay=15)
+    assert not settings.contains("proximity/awaySamples")
+    assert not settings.contains("proximity/lockRSSI")
     c.close()
 
 
-def test_departure_count_replaces_old_seconds_without_changing_calibration(proximity):
+def test_retire_departure_durations_without_changing_calibration(proximity):
     c, settings = proximity
     prepare(c)
     target = c._target
@@ -223,25 +249,17 @@ def test_departure_count_replaces_old_seconds_without_changing_calibration(proxi
     c.close()
     settings.setValue("proximity/awayDelay", 8)
     settings.setValue("proximity/lostDelay", 20)
+    settings.setValue("proximity/walkDurationMs", 60000)
     migrated = module.ProximityController(settings=settings, process_factory=Process)
     try:
-        assert migrated.options == dict(awaySamples=2, lostDelay=20)
+        assert not settings.contains("proximity/walkDurationMs")
+        assert not settings.contains("proximity/lostDelay")
         assert not settings.contains("proximity/awayDelay")
         migrated.useDevice(target, "same ring")
         assert settings.value("proximity/calibrations/" + target) == original
         assert migrated.savedCalibration["baseline"] == -64
-        migrated.setOption("awaySamples", 5)
-        migrated.setOption("awaySamples", 0)
-        assert migrated.options["awaySamples"] == 5
-        migrated.setOption("awaySamples", 61)
-        assert migrated.options["awaySamples"] == 5
     finally:
         migrated.close()
-    restored = module.ProximityController(settings=settings, process_factory=Process)
-    try:
-        assert restored.options == dict(awaySamples=5, lostDelay=20)
-    finally:
-        restored.close()
 
 
 def test_packaging_probe_does_not_start_saved_enabled_monitor(tmp_path, monkeypatch):
@@ -275,15 +293,15 @@ def test_saved_password_without_keychain_access_cannot_start_monitor(proximity):
 
 def test_automatic_thresholds_are_live_read_only_and_clear_on_disconnect(proximity):
     c, settings = proximity
-    assert "lockRSSI" not in c.options and "unlockRSSI" not in c.options
+    assert not settings.contains("proximity/lockRSSI") and not settings.contains("proximity/unlockRSSI")
     prepare(c); c.enabled = True
     c._process.send(dict(event="monitor", permission=True, thresholds_ready=True,
-                         baseline=-68, lock=-80, unlock=-72, calibration_samples=40))
+                         baseline=-68, unlock=-74, calibration_samples=40))
     assert c.learnedThresholds["thresholds_ready"] is True
-    assert c.learnedThresholds["lock"] == -80
+    assert c.learnedThresholds["unlock"] == -74
     c._process.send(dict(event="monitor", permission=True, thresholds_ready=True,
-                         baseline=-69, lock=-81, unlock=-73, calibration_samples=41))
-    assert c.learnedThresholds["unlock"] == -73
+                         baseline=-69, unlock=-75, calibration_samples=41))
+    assert c.learnedThresholds["unlock"] == -75
     c.enabled = False
     assert c.learnedThresholds == {}
 
@@ -331,10 +349,7 @@ def test_old_unlock_delay_is_removed(tmp_path):
     settings = QSettings(str(tmp_path / "migration.ini"), QSettings.IniFormat)
     settings.setValue("proximity/nearDelay", 3)
     c = module.ProximityController(settings=settings, process_factory=Process)
-    assert "nearDelay" not in c.options
     assert "proximity/nearDelay" not in settings.allKeys()
-    c.setOption("nearDelay", 4)
-    assert "nearDelay" not in c.options
     c.close()
 
 
@@ -349,7 +364,7 @@ def test_locked_gesture_is_consumed_and_sent_only_once(proximity, monkeypatch, s
     diagnostics = []
     c.diagnostic.connect(diagnostics.append)
     assert not c.filter_gesture(selected, conn)
-    proc.send(dict(event="prepare_lock"))
+    proc.send(dict(event="lock_trigger"))
     assert c.filter_gesture(selected, conn)
     token = "a44fbefd-c2d7-46ce-a9a2-731f1d5b2cf3"
     proc.send(dict(event="monitor", locked=True, unlock_token=token, permission=True))
@@ -511,7 +526,7 @@ def test_calibration_while_monitoring_rejects_wrong_ring_and_resumes_original_ba
                         samples=[-80] * 20, duration_seconds=10, capture_id=token))
     monitor.send(dict(event="calibration_finished", capture_id=token, result="cancelled"))
     assert c.savedCalibration == original and "无效" in c.calibrationStatus
-    assert c._process.args == ["monitor", c._target, "2", "15", "-64"]
+    assert c._process.args == ["monitor", c._target, "-64"]
 
 
 @pytest.mark.parametrize("enabled", [False, True])
@@ -527,8 +542,7 @@ def test_calibration_available_with_either_switch_state_and_restores_that_state(
     assert c.enabled == enabled and settings.value("proximity/enabled") == preference
     if monitor:
         assert not monitor.killed and capture is monitor
-        monitor.send(dict(event="prepare_lock"))
-        assert monitor.writes[-1] == b"lock-cancel\n"
+        assert monitor.writes[-1].startswith(b"calibration-start ")
     capture.send(dict(event="calibration_complete", device=c._target, baseline=-70,
                       samples=[-70] * 20, duration_seconds=10, capture_id=token))
     if enabled:
@@ -540,7 +554,7 @@ def test_calibration_available_with_either_switch_state_and_restores_that_state(
     assert c.enabled == enabled and settings.value("proximity/enabled") == preference
     if enabled:
         assert c._process is monitor and not monitor.killed
-        assert c.learnedThresholds["lock"] == -78
+        assert c.learnedThresholds["unlock"] == -76
     else:
         assert c._process is None
 
@@ -573,7 +587,7 @@ def test_unsuccessful_calibration_restores_monitor_with_old_baseline(proximity, 
     assert c.enabled and not c.calibrating and c.savedCalibration == original
     assert c.calibrationStatus
     resumed = c._process
-    assert resumed.args == ["monitor", c._target, "2", "15", "-64"]
+    assert resumed.args == ["monitor", c._target, "-64"]
     capture.send(dict(event="calibration_complete", device=c._target, baseline=-80,
                       samples=[-80] * 20, duration_seconds=10, capture_id=token))
     if resumed is not capture:
@@ -646,11 +660,8 @@ def test_return_diagnostics_record_transition_without_waiting_for_log_interval(p
     c._process.send({**pending, "awaiting_return": False, "return_confirmed": True,
                      "reconnect_allowed": True, "departure_samples": 0})
     assert len(events) == 2
-    assert events[0]["awaiting_return"] is True and events[0]["return_confirmed"] is False
-    assert events[0]["departure_samples"] == 2 and events[0]["required_departure_samples"] == 2
-    assert events[0]["rssi_age_seconds"] == 0.2
-    assert events[1]["owned"] is True and events[1]["locked"] is True
-    assert events[1]["return_confirmed"] is True and events[1]["reconnect_allowed"] is True
+    assert events[0]["rssi_age_seconds"] == 0.2 and not events[0]["reconnect_allowed"]
+    assert events[1]["owned"] and events[1]["locked"] and events[1]["reconnect_allowed"]
     assert "unlock_token" not in events[1]
 
 
@@ -688,11 +699,5 @@ def test_return_latency_diagnostics_preserve_measured_callback_to_wake_time(prox
     c, _ = proximity; prepare(c); c.enabled = True
     events = []
     c.diagnostic.connect(events.append)
-    c._process.send(dict(event="return_confirmed", decision_rssi=-68, threshold=-68,
-                         signal_source="raw", smoothed_rssi=-75.5))
-    c._process.send(dict(event="return_wake", success=True, result=0, owned=True,
-                         unlock_ready=True, return_to_wake_ms=812.5))
-    assert events == [dict(action="return_confirmed", decision_rssi=-68, threshold=-68,
-                           signal_source="raw", smoothed_rssi=-75.5),
-                      dict(action="return_wake", success=True, result=0, owned=True,
-                           unlock_ready=True, return_to_wake_ms=812.5)]
+    c._process.send(dict(event="return_wake", success=True, result=0, owned=True, unlock_ready=True))
+    assert events == [dict(action="return_wake", success=True, result=0, owned=True, unlock_ready=True)]

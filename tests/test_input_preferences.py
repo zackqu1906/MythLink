@@ -211,7 +211,7 @@ def test_lock_pause_keeps_saved_switches(controllers):
     c = controllers()
     connect(c)
     wait_until(lambda: c.touchpad.state == 'running')
-    c.proximity.lockPreparing.emit()
+    c.proximity.lockTriggered.emit()
     c.proximity.locked.emit()
     wait_until(lambda: not c.touchpad.busy)
     assert not c.recognitionEnabled and not c.touchpad.active
@@ -219,7 +219,7 @@ def test_lock_pause_keeps_saved_switches(controllers):
     assert c._bool_setting('touchpad/enabled', True)
 
 
-@pytest.mark.parametrize('lock_event', ['prepare_lock', 'locked', 'monitor'])
+@pytest.mark.parametrize('lock_event', ['lock_trigger', 'locked', 'monitor'])
 @pytest.mark.parametrize('voice,touchpad', [(True, True), (False, True), (True, False), (False, False)])
 def test_lock_after_ready_restores_saved_switches_on_unlock(controllers, lock_event, voice, touchpad):
     c = controllers()
@@ -285,7 +285,7 @@ def test_only_confirmed_unlocked_state_restores_suspended_inputs(controllers, bo
     source = connect(c)
     wait_until(lambda: c.touchpad.state == 'running')
     p = enable_proximity(c)
-    p._process.send(dict(event='prepare_lock'))
+    p._process.send(dict(event='lock_trigger'))
     wait_until(lambda: not c.touchpad.busy)
     if boundary == 'helper_failure':
         p._timeout()

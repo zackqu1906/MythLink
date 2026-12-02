@@ -27,8 +27,8 @@ if record["version"] as? Int == 2 {
  guard c.finish(now: 10), let saved = c.baseline else { exit(2) }
  baseline = saved
 }
-guard let result = ProximityCalibration(baseline: baseline).thresholds() else { exit(2) }
-print("baseline \\(result.baseline), lock \\(result.lockRSSI), near boundary \\(result.unlockRSSI)")
+guard let near = ProximityCalibration(baseline: baseline).nearThreshold else { exit(2) }
+print("baseline \\(baseline), near boundary \\(near)")
 print("calibration samples: \\(rows.count)")
 '''
 

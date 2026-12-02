@@ -22,11 +22,11 @@ for source in ActivityCalibration.Source.allCases {
         if i < 5 { check(capture == nil, "five distinct readings still required") }
     }
     check(capture?.baseline == -70 && capture?.sources == [source.rawValue], "each enabled source can recalibrate independently")
-    let thresholds = ProximityCalibration(baseline: capture?.baseline).thresholds()
-    check(thresholds?.lockRSSI == -78 && thresholds?.unlockRSSI == -74, "both thresholds move together")
+    let thresholds = ProximityCalibration(baseline: capture?.baseline).nearThreshold
+    check(thresholds == -76, "both thresholds move together")
     check(c.samples == 0, "completed samples cannot be reused")
-    c.configure(mask: source.bit, revision: c.revision, now: 4)
-    check(c.preventsLock(now: 10, localIdle: .infinity), "baseline save acknowledgement preserves activity protection")
+    c.configure(mask: source.bit, revision: c.revision, now: 3)
+    check(c.activeSources(now: 3.5) == [source], "baseline save acknowledgement preserves fresh sampling evidence")
 }
 c.configure(mask: 7, revision: c.revision + 1, now: 0)
 c.activity(.gestures, at: 0, now: 0)
@@ -41,10 +41,8 @@ _ = c.observe(-70, now: 2.9, eligible: true)
 _ = c.observe(-70, now: 3, eligible: true)
 _ = c.observe(-70, now: 10, eligible: true)
 _ = c.observe(-70, now: 14.9, eligible: true)
-check(c.samples == 2, "activity covers only three seconds; old protection/tail RSSI is excluded")
-check(c.preventsLock(now: 9.9, localIdle: .infinity), "one operation protects for ten seconds")
-check(!c.preventsLock(now: 10, localIdle: .infinity), "activity protection expires at ten seconds")
-check(c.activeSources(now: 3).isEmpty, "sampling stops while ten-second protection remains active")
+check(c.samples == 2, "an operation authorizes RSSI readings for three seconds")
+check(c.activeSources(now: 3).isEmpty, "sampling stops at the evidence deadline")
 var expired = c
 expired.expire(now: 135)
 check(expired.samples == 0, "samples expire after two minutes")
@@ -76,12 +74,9 @@ for i in 0...4 {
 }
 check(mixed?.sources == ["gestures", "voice"], "enabled evidence can be combined")
 
-// Protection survives expired sampling evidence; weak RSSI never clears a batch.
 c.reset(now: 0)
 c.activity(.voice, at: 0, now: 4)
-check(c.activeSources(now: 4).isEmpty && c.preventsLock(now: 9.9, localIdle: .infinity),
-      "delayed evidence can protect without authorizing calibration")
-check(!c.preventsLock(now: 10, localIdle: .infinity), "delayed evidence cannot extend the original protection deadline")
+check(c.activeSources(now: 4).isEmpty, "delayed evidence cannot authorize calibration")
 c.reset(now: 0); c.activity(.voice, at: 0, now: 0)
 _ = c.observe(-62, now: 0, eligible: true)
 _ = c.observe(-64, now: 0.5, eligible: true)
@@ -92,7 +87,6 @@ check(c.samples == 4, "weaker signal preserves the partial capture")
 let falling = c.observe(-74, now: 2, eligible: true)
 check(falling?.readings == [-62, -64, -65, -68, -74] && falling?.baseline == -65,
       "crossing the old near boundary still completes a median capture")
-check(c.preventsLock(now: 9.9, localIdle: .infinity), "learning preserves independent activity protection")
 
 // Ordinary reading pauses can still gather enough samples from sparse actions.
 c.configure(mask: 1, revision: c.revision + 1, now: 0)
@@ -120,7 +114,7 @@ for source in ActivityCalibration.Source.allCases {
         }
         check(capture?.baseline == level && capture?.sources == [source.rawValue],
               "one operation can learn any valid signal level: \(source), \(level)")
-        check(ProximityCalibration(baseline: capture?.baseline).thresholds()?.lockRSSI == level - 8,
+        check(ProximityCalibration(baseline: capture?.baseline).nearThreshold == level - 6,
               "far threshold follows the new baseline without a delta limit")
         check(c.samples == 0, "completed readings are consumed")
         check(c.observe(level, now: 3, eligible: true) == nil && c.samples == 0,
@@ -150,45 +144,3 @@ for mask in [2, 4, 6, 7] {
     let expected = ActivityCalibration.Source.allCases.filter { $0 != .keyboardMouse && mask & $0.bit != 0 }.map(\.rawValue)
     check(remote?.baseline == -90 && remote?.sources == expected, "gestures/voice can independently or jointly learn weak signals")
 }
-
-// Protection works immediately without reaching the baseline-update quota.
-c.configure(mask: 2, revision: c.revision + 1, now: 0)
-c.activity(.gestures, at: 0, now: 0)
-var protection = PresencePolicy(lockRSSI: -60, unlockRSSI: -56, lockCountdownDuration: 0)
-for t in [1.0, 4, 7, 9] {
-    protection.sample(-95, now: t)
-    check(protection.step(now: t, locked: false, connected: true, permitted: true, awake: true,
-                          locallyActive: c.preventsLock(now: t, localIdle: .infinity)) == nil,
-          "one operation prevents lock even when baseline never updates")
-}
-check(c.samples == 0, "protection does not require any calibration samples")
-protection.sample(-95, now: 10)
-check(protection.step(now: 10, locked: false, connected: true, permitted: true, awake: true,
-                      locallyActive: c.preventsLock(now: 10, localIdle: .infinity)) == nil, "after protection collect new far samples")
-protection.sample(-95, now: 11)
-check(protection.step(now: 11, locked: false, connected: true, permitted: true, awake: true) == .lock, "protection does not disable departure forever")
-c.activity(.gestures, at: 11.1, now: 11.1)
-check(protection.step(now: 11.1, locked: false, connected: true, permitted: true, awake: true,
-                      locallyActive: c.preventsLock(now: 11.1, localIdle: .infinity)) == nil && !protection.lockPending,
-      "fresh operation cancels a lock already awaiting host acknowledgement")
-check(c.preventsLock(now: 21, localIdle: .infinity) && !c.preventsLock(now: 21.2, localIdle: .infinity),
-      "another operation restarts protection from its own timestamp without a baseline update")
-c.configure(mask: 0, revision: c.revision + 1, now: 40)
-check(c.preventsLock(now: 40, localIdle: 9.9), "keyboard protection works with automatic calibration disabled")
-check(!c.preventsLock(now: 40, localIdle: 10), "disabled source cannot retain old protection")
-var policy = PresencePolicy(lockRSSI: -68, unlockRSSI: -64, lockCountdownDuration: 0)
-policy.sample(-75, now: 1); policy.sample(-75, now: 2)
-policy.setThresholds(lock: -78, unlock: -74); policy.invalidateSignal()
-check(policy.step(now: 3, locked: false, connected: true, permitted: true, awake: true) == nil,
-      "old weak readings cannot lock under new baseline")
-var wake = ReturnWakePolicy()
-wake.sample(-80, now: 0, farThreshold: -78)
-wake.sample(-80, now: 1, farThreshold: -78)
-_ = wake.step(now: 1, locked: true, connected: true, available: true, locallyActive: false,
-              rawRSSI: -80, sampledAt: 1, weakDisconnect: false, farThreshold: -78,
-              nearThreshold: -74, awaySamples: 2, lostDelay: 15)
-check(wake.awaitingReturn, "departure arms return under new threshold")
-check(wake.step(now: 2, locked: true, connected: true, available: true, locallyActive: false,
-                rawRSSI: -74, sampledAt: 2, weakDisconnect: false, farThreshold: -78,
-                nearThreshold: -74, awaySamples: 2, lostDelay: 15), "single raw reading still confirms return")
-print("Activity calibration: \(count) assertions passed; no Bluetooth or system actions")

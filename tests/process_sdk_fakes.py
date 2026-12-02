@@ -134,3 +134,12 @@ class Model:
 class CrashModel(Model):
     def step(self, features):
         os._exit(19)
+
+
+class WalkClient(Client):
+    async def write_gatt_char(self, uuid, command, *, response):
+        if command[:2] == b"\x21\x00":
+            assert command == bytes.fromhex("2100c800c800d007100a0000")
+            self.callback(None, struct.pack("<BBHBI", 33, 2, 1, 10, 50) + bytes(120))
+        elif command != b"\x21\x01":
+            await super().write_gatt_char(uuid, command, response=response)

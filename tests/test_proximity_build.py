@@ -16,8 +16,9 @@ def test_unchanged_helper_is_not_resigned(tmp_path):
     shutil.copyfile(repo / "scripts/macos-signing-env.sh", scripts / "macos-signing-env.sh")
     native = tmp_path / "native/ProxiMicPresence"
     native.mkdir(parents=True)
-    for name in ("Policy.swift", "Calibration.swift", "UnlockSecret.swift", "ReturnWakePolicy.swift", "main.swift", "Info.plist"):
+    for name in ("Policy.swift", "Calibration.swift", "UnlockSecret.swift", "WalkSignal.swift", "main.swift", "Info.plist"):
         (native / name).write_text("fixture")
+    shutil.copyfile(repo / "native/ProxiMicPresence/Info.plist", native / "Info.plist")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "xcrun").write_text('''#!/bin/zsh
@@ -35,6 +36,8 @@ if [[ "$1" == "--force" ]]; then print sign >> "$BUILD_CALLS"; fi
 exit 0
 ''')
     for tool in bin_dir.iterdir(): tool.chmod(0o755)
+    (tmp_path / "packaging").mkdir()
+    shutil.copyfile(repo / "packaging/macos-target.txt", tmp_path / "packaging/macos-target.txt")
     calls = tmp_path / "calls"
     env = {**os.environ, "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
            "BUILD_CALLS": str(calls), "PROXIMIC_ALLOW_ADHOC_SIGNING": "1",
