@@ -51,19 +51,33 @@ def test_processes_keep_receiving_and_computing_while_application_loop_is_blocke
     asyncio.run(run())
 
 
-def test_device_tx_fault_stops_without_automatic_restart(tmp_path):
+@pytest.mark.parametrize(('fault_kind', 'device_code', 'fault_name'), [
+    (3, -116, 'Feature TX age exceeded'),
+    (5, -34, 'Frontend compute fault'),
+])
+def test_device_fault_stops_and_allows_explicit_restart(tmp_path, fault_kind, device_code, fault_name):
     async def run():
         session = await connect(tmp_path)
         stopped = []
         try:
             await session.touchpad_on(protocol='raw2', on_event=lambda _: None,
                                       on_stopped=stopped.append, duration_s=None)
-            await session._sdk_transport.send(b'\xff\x01')
+            await session._sdk_transport.send(bytes((0xff, 1, fault_kind)))
             await until(lambda: stopped)
-            assert stopped[0].response['fault_kind'] == 3
-            assert stopped[0].device_code == -116
-            assert await session._sdk_transport.request(p.BATTERY, (0x29, 2), p.battery) == 1
+            error, = stopped
+            assert (error.reason, error.phase, error.device_code) == ('stream_failed', 'stream', device_code)
+            assert error.response['state'] == 2 and error.response['fault_kind'] == fault_kind
+            assert str(error) == f'Device stream fault: {fault_name}'
+            transport = session._sdk_transport
+            assert session.touchpad is None and not session.touchpad_active
             assert session.client.is_connected
+            assert await transport.request(p.BATTERY, (0x29, 2), p.battery) == 1
+
+            frames = []
+            await session.touchpad_on(protocol='raw2', on_event=frames.append, duration_s=None)
+            await until(lambda: frames)
+            assert session.touchpad_active
+            assert await transport.request(p.BATTERY, (0x29, 2), p.battery) == 2
         finally:
             await session.disconnect()
     asyncio.run(run())

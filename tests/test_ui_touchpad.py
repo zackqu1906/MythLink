@@ -406,6 +406,101 @@ def test_stream_end_gates_pointer_before_queued_ui_update(inline_ui):
     assert tp.state == 'error' and '数据中断' in tp.message
 
 
+def prepare_raw2_recovery(controller, monkeypatch, *, family='Ringo'):
+    from test_input_source_activation import wait_until
+
+    tp, source = prepare(controller)
+    source.ring_family = family
+    monkeypatch.setattr(type(tp), 'raw2Supported', property(lambda self: True))
+    monkeypatch.setattr(tp, '_prepare_raw2_heap', lambda: None)
+    tp._retry_timer.setInterval(5000)
+    source.future.set_result(None)
+    tp.start()
+    wait_until(lambda: tp.state == 'running')
+    assert source.starts[0]['protocol'] == 'raw2'
+    return tp, source
+
+
+@pytest.mark.parametrize('family, reason, fault_kind, message', [
+    ('Ringo', 'stream_failed', 5, 'Device stream fault: Frontend compute fault'),
+    ('Ringo', 'stream_failed', 3, 'Device stream fault: Feature TX age exceeded'),
+    ('R1', 'touchpad_stream_failed', None, 'Raw2 input stopped'),
+])
+def test_device_stream_fault_restarts_touchpad_with_fresh_output(
+        inline_ui, monkeypatch, family, reason, fault_kind, message):
+    from PySide6.QtTest import QTest
+    from ring_mac_sdk.errors import RingError
+    from test_input_source_activation import wait_until
+
+    c, *_ = inline_ui
+    tp, source = prepare_raw2_recovery(c, monkeypatch, family=family)
+    old_output = tp._run.output
+    old_callbacks = source.starts[0]
+    source.future = Future()
+    response = {'state': 2, 'fault_kind': fault_kind} if fault_kind is not None else None
+    error = RingError(reason, message, response=response, phase='stream' if response else None)
+    old_callbacks['on_stopped'](error)
+    assert old_output.stopped
+    wait_until(tp._retry_timer.isActive)
+    assert tp.state == 'starting' and tp.active and len(source.starts) == 1
+
+    tp._retry_timer.setInterval(1)
+    wait_until(lambda: len(source.starts) == 2)
+    source.future.set_result(None)
+    wait_until(lambda: tp.state == 'running')
+    output = tp._run.output
+    assert output is not old_output and output.active
+
+    old_callbacks['on_stopped'](error)
+    QTest.qWait(20)
+    assert not output.stopped and not tp._retry_timer.isActive()
+    assert tp.state == 'running' and len(source.starts) == 2
+    tp._retry_timer.setInterval(5000)
+    source.starts[1]['on_stopped'](error)
+    wait_until(tp._retry_timer.isActive)
+    tp.stop()
+    wait_until(lambda: tp.state == 'idle')
+    assert not tp._retry_timer.isActive() and len(source.starts) == 2
+
+
+@pytest.mark.parametrize('action', ['manual_stop', 'disconnect', 'screen_lock', 'terminal_startup_error'])
+def test_touchpad_recovery_stops_when_cancelled_or_startup_fails(inline_ui, monkeypatch, action):
+    from PySide6.QtTest import QTest
+    from ring_mac_sdk.errors import RingError
+    from test_input_source_activation import wait_until
+
+    c, *_ = inline_ui
+    tp, source = prepare_raw2_recovery(c, monkeypatch)
+    source.starts[0]['on_stopped'](RingError('stream_failed', 'Device stream fault: Frontend compute fault',
+        response={'state': 2, 'fault_kind': 5}, phase='stream'))
+    wait_until(tp._retry_timer.isActive)
+    expected_starts = 1
+    if action == 'terminal_startup_error':
+        source.future = Future()
+        tp._retry_timer.setInterval(1)
+        wait_until(lambda: len(source.starts) == 2)
+        source.future.set_exception(RuntimeError('model unavailable'))
+        wait_until(lambda: tp.state == 'error')
+        expected_starts = 2
+    elif action == 'manual_stop':
+        tp.toggle()
+        wait_until(lambda: tp.state == 'idle')
+        assert not c._bool_setting('touchpad/enabled', True)
+    elif action == 'disconnect':
+        c._disconnect_event.set()
+        c._connected = False
+        c.connectedChanged.emit()
+        wait_until(lambda: tp.state == 'idle')
+    else:
+        c._pause_inputs_for_lock()
+        wait_until(lambda: tp.state == 'idle')
+        assert c._bool_setting('touchpad/enabled', True)
+
+    assert not tp._retry_timer.isActive()
+    QTest.qWait(20)
+    assert len(source.starts) == expected_starts
+
+
 @pytest.mark.parametrize('protocol', ['legacy', 'raw2'])
 def test_sdk_pointer_contact_gates_firmware_only_in_pointer_mode(inline_ui, monkeypatch, protocol):
     import time

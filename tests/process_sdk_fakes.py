@@ -31,7 +31,7 @@ class Client:
         self.disconnected_callback = disconnected_callback
         self.stream = None
         self.mic = None
-        self.fault = False
+        self.fault_kind = 0
         self.starts = 0
         self.services = SimpleNamespace(get_service=lambda _: object(),
             get_characteristic=lambda _: SimpleNamespace(properties=['write', 'notify']))
@@ -65,6 +65,7 @@ class Client:
             if self.target == 'busy_start':
                 self.callback(None, status(0, -16))
                 return
+            self.fault_kind = 0
             self.callback(None, status())
             if self.target == 'no_tokens':
                 return
@@ -83,14 +84,15 @@ class Client:
                 self.stream = None
             self.callback(None, status(0))
         elif command == p.STATUS:
-            self.callback(None, status(2 if self.fault else 1, -116 if self.fault else 0))
+            result = {3: -116, 5: -34}.get(self.fault_kind, 0)
+            self.callback(None, status(2 if result else 1, result))
         elif command == b'\x3c\x04':
             self.callback(None, b'\x3c\x12\x02\x00' + struct.pack('<15I',
-                42, 0, 2, 0, 43, 3, 3, 555494, 640, 0, 128, 0, 43, 0, 3 if self.fault else 0))
+                42, 0, 2, 0, 43, 3, 3, 555494, 640, 0, 128, 0, 43, 0, self.fault_kind))
         elif command == p.BATTERY:
             self.callback(None, bytes((0x29, 2, 0, 0, self.starts)))
-        elif command == b'\xff\x01':
-            self.fault = True
+        elif command[:2] == b'\xff\x01':
+            self.fault_kind = command[2]
             if self.stream is not None:
                 self.stream.cancel()
                 await asyncio.gather(self.stream, return_exceptions=True)

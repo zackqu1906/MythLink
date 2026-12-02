@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import html
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Property, QSettings, QStandardPaths, Qt, Signal, Slot
+from PySide6.QtCore import QObject, Property, QSettings, QStandardPaths, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QFont, QGuiApplication, QPainterPath
 
 from ...touchpad.touchpad_mouse import TouchpadMouseOutput
@@ -74,6 +74,11 @@ class TouchpadController(QObject):
         self._windows_ime = bool(getattr(getattr(owner, "_inline_input", None), "_windows", False))
         self._modeSwitch.connect(self._switch_input_mode, Qt.QueuedConnection)
         self._source = self._connection = self._run = None
+        self._retry_run = None
+        self._retry_timer = QTimer(self)
+        self._retry_timer.setSingleShot(True)
+        self._retry_timer.setInterval(750)
+        self._retry_timer.timeout.connect(self._retry_touchpad)
         self._non_pointer_epoch = object()
         self._capture_target = None  # Temporary screenshot owner; shares this pointer stream.
         self._capture_epoch = 0
@@ -1463,7 +1468,7 @@ class TouchpadController(QObject):
 
     @Slot()
     def start(self):
-        if not self.available or self._run is not None:
+        if not self.available or self._run is not None or self._retry_run is not None:
             return
         self._automatic_restart_blocked = False
         if self._mode == "stroke" and self._speech_busy():
@@ -1471,7 +1476,8 @@ class TouchpadController(QObject):
             self._commit_message = self._message
             self.changed.emit()
             return
-        run = SimpleNamespace(source=self._source, output=None, reason="", sdk_started=False,
+        run = SimpleNamespace(source=self._source, connection=self._connection,
+                              output=None, reason="", sdk_started=False,
                               output_ready=False, switch_pending=None, mode=self._mode,
                               switch_gesture_until=0.,
                               mode_since=time.monotonic(),
@@ -1481,7 +1487,8 @@ class TouchpadController(QObject):
         run.protocol = 'raw2' if self.raw2Supported else 'legacy'
         self._run = run
         self._state, self._warm = "starting", False
-        self._message = "正在准备笔画输入…" if run.mode == "stroke" else "正在准备鼠标控制…"
+        self._message = {"stroke": "正在准备笔画输入…", "voice": "正在恢复语音输入模式…"}.get(
+            run.mode, "正在准备鼠标控制…")
         run.output = self._new_output(run, "ready")
         self._sync_voice_gate()
         self.changed.emit()
@@ -1523,10 +1530,34 @@ class TouchpadController(QObject):
             self._post(run, kind, error)
         future.add_done_callback(done)
 
+    def _can_retry_touchpad(self, run):
+        return (self.available and run.source is self._source and run.connection is self._connection
+                and not self.owner._quitting and not self.owner._firmware_update_busy
+                and not self.owner._input_paused_for_lock and not self.owner._proximity.gestures_blocked
+                and not self.owner._proximity.reserves_walk_imu)
+
+    def _retry_touchpad(self):
+        run, self._retry_run = self._retry_run, None
+        if run is None:
+            return
+        if self._can_retry_touchpad(run):
+            if run.mode == 'voice':
+                self._mode = 'voice'
+            self.start()
+        else:
+            self._state, self._message = "idle", "触摸板已停止。"
+            self.changed.emit()
+
     @Slot()
     def stop(self, reason=""):
         if self.strokeSession.engaged:
             self.strokeSession.cancel(reason, stop_output=False)
+        if self._retry_run is not None:
+            self._retry_timer.stop()
+            self._retry_run = None
+            self._state, self._message = "idle", reason or "已停止鼠标控制"
+            self.changed.emit()
+            return
         run = self._run
         if run is None or self._state == "stopping": return
         run.reason = reason or ("已停止笔画输入" if run.mode == "stroke" else "已停止鼠标控制")
@@ -1546,7 +1577,7 @@ class TouchpadController(QObject):
         except Exception as exc:
             self._finish(run, exc)
 
-    def _finish(self, run, error):
+    def _finish(self, run, error, *, stream_ended=False):
         if run is not self._run: return
         run.output.stop()
         self._run = None
@@ -1554,14 +1585,31 @@ class TouchpadController(QObject):
         error = error or getattr(run, "output_error", None)
         if isinstance(error, InterruptedError):
             run.reason, error = str(error), None
-        if error and run.protocol == 'raw2' and getattr(error, 'reason', None) in {
+        reason = getattr(error, 'reason', None)
+        device = getattr(error, 'response', None)
+        fault = (reason == 'stream_failed' and getattr(error, 'phase', None) == 'stream'
+                 and isinstance(device, dict) and device.get('state') == 2)
+        recoverable = (stream_ended and self._state == "running" and run.protocol == 'raw2'
+                       and (fault or reason in {'device_error', 'touchpad_stream_failed'}))
+        if not recoverable and run.protocol == 'raw2' and reason in {
                 'input_timeout', 'inference_timeout', 'model_timeout', 'stream_failed',
                 'stop_unconfirmed', 'timeout', 'device_error'}:
             # Preserve the preference, but a failed device stream must not
             # immediately fail again when the user reconnects to recover gestures.
             self._automatic_restart_blocked = True
         self._state = "error" if error else "idle"
-        if isinstance(error, (PermissionError, MacPermissionError)):
+        if recoverable and self._can_retry_touchpad(run):
+            fault_kind = device.get('fault_kind') if fault else None
+            self.owner._event_log('TOUCHPAD_RECOVERY', _live_message='', error=str(error),
+                                  device_code=getattr(error, 'device_code', None), fault_kind=fault_kind)
+            self._retry_run = run
+            self._state, self._warm = "starting", False
+            self._message = ("戒指触控计算异常，正在重新开启触摸板…" if fault_kind == 5
+                             else "戒指触控数据流中断，正在重新开启触摸板…")
+            self._retry_timer.start()
+            if self.strokeSession.engaged:
+                self.strokeSession.cancel(self._message, stop_output=False)
+        elif isinstance(error, (PermissionError, MacPermissionError)):
             if isinstance(error, MacPermissionError) and error.state.accessibility is True:
                 detail = "辅助功能已开启，但鼠标事件发送权限尚未生效。"
             else:
@@ -1575,8 +1623,7 @@ class TouchpadController(QObject):
     @Slot(object, str, object)
     def _receive(self, run, kind, value):
         if run is not self._run: return
-        if (self._state == "stopping" and kind in {"started", "ended"}
-                and getattr(value, "reason", None) == "cancelled"):
+        if self._state == "stopping" and kind in {"started", "ended"}:
             return  # The requested STOP reports its own completion or failure.
         if kind == "ready" and self._state == "starting" and value is run.output:
             try:
@@ -1632,7 +1679,9 @@ class TouchpadController(QObject):
                 run.output.activate()
                 run.output_ready = True
                 self._state = "running"
-                if getattr(run.source, 'ring_family', '') == 'R1':
+                if run.mode == 'voice':
+                    self._message = f"语音输入模式，{self.voiceModeSwitchGestureLabel}回到光标控制。"
+                elif getattr(run.source, 'ring_family', '') == 'R1':
                     self._warm = True  # R1 SDK start returns after the first inference frame.
                     self._message = ("用 Ring 书写笔画，轻触确认候选字。" if run.mode == "stroke"
                                      else "用 Ring 移动指针，点击「停止触摸板」结束。")
@@ -1859,7 +1908,7 @@ class TouchpadController(QObject):
                     ("用 Ring 书写笔画，轻触确认候选字。" if run.mode == "stroke" else "用 Ring 移动指针，点击「停止触摸板」结束。") if warm else "信号恢复中，正在重新准备…")
                 self.changed.emit()
         elif kind in {"ended", "stopped"}:
-            self._finish(run, value)
+            self._finish(run, value, stream_ended=kind == "ended")
         elif kind == "output_end" and self._state != "stopping":
             output, reason, error = value
             if output is not run.output: return
