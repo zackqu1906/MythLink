@@ -1,0 +1,4 @@
+module CRime [system] {
+    header "RimeBridge.h"
+    export *
+}

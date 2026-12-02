@@ -10,6 +10,7 @@ class IMKInputController: NSObject {
     func deactivateServer(_ sender: Any!) {}
     func inputControllerWillClose() {}
     func hidePalettes() {}
+    func menu() -> NSMenu! { nil }
     func mark(forStyle style: Int, at range: NSRange) -> [AnyHashable: Any]! {
         [NSAttributedString.Key.underlineStyle: NSUnderlineStyle.double.rawValue]
     }
@@ -158,6 +159,123 @@ func suspendSentence(_ controller: ProxiMicInputController, token: String = "ret
 
 // Local clients do not belong to the desktop's foreground application.
 IMEService.shared.activationForegroundPID = { ProcessInfo.processInfo.processIdentifier }
+
+#if canImport(CRime)
+func runRimeSmoke(sharedData: URL, userData: URL) {
+    let app = NSApplication.shared
+    guard let runtime = RimeRuntime(sharedDataDirectory: sharedData, userDataDirectory: userData) else {
+        check(false, "could not initialize the isolated Rime runtime")
+        return
+    }
+    let controller = ProxiMicInputController(), client = LocalClient()
+    controller.makeKeyboardSession = { RimeSession(runtime: runtime) }
+    client.text = "前后"
+    client.selection = NSRange(location: 1, length: 0)
+    controller.activateServer(client)
+    drainActivation()
+
+    func key(_ characters: String, _ code: Int, modifiers: NSEvent.ModifierFlags = []) -> Bool {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                                     timestamp: 0, windowNumber: 0, context: nil, characters: characters,
+                                     charactersIgnoringModifiers: characters, isARepeat: false, keyCode: UInt16(code))!
+        return controller.handle(event, client: client)
+    }
+    func type(_ keys: [(String, Int)]) {
+        for (letter, code) in keys { check(key(letter, code), "Rime did not consume \(letter)") }
+    }
+    func selectMode(_ tag: Int) {
+        guard let item = controller.menu()?.items.first(where: { $0.tag == tag && $0.action != nil }),
+              let action = item.action else {
+            check(false, "Rime mode \(tag) missing from input source menu")
+            return
+        }
+        let command: NSDictionary = [kIMKCommandMenuItemName: item, kIMKCommandClientName: client]
+        check(app.sendAction(action, to: item.target, from: command), "Rime mode \(tag) menu action failed")
+    }
+
+    let nihao = [("n", 45), ("i", 34), ("h", 4), ("a", 0), ("o", 31)]
+    selectMode(0)
+    if let frame = NSScreen.main?.visibleFrame {
+        client.testCaret = NSRect(x: frame.midX, y: frame.midY, width: 1, height: 18)
+    }
+    type(nihao)
+    check(isValidRange(client.marked) && !controller.permitsContextKey, "pinyin did not own native preedit")
+    if client.testCaret == .zero {
+        check(key(" ", 49), "pinyin did not consume space")
+    } else {
+        let panel = app.windows.first { $0 is NSPanel && $0.isVisible }
+        let rows = panel?.contentView?.subviews.compactMap { $0 as? NSStackView }.first
+        let first = rows?.arrangedSubviews.first as? NSButton
+        check(first?.title.hasSuffix("你好") == true, "pinyin candidate panel did not show its first candidate")
+        first?.performClick(nil)
+        check(panel?.isVisible == false, "candidate panel stayed visible after mouse selection")
+        client.testCaret = .zero
+        print("PASS AppKit Rime candidate panel and mouse selection")
+    }
+    check(client.text == "前你好后" && !isValidRange(client.marked), "pinyin commit misplaced text: \(client.text)")
+
+    selectMode(1)
+    type([("w", 13), ("q", 12), ("i", 34), ("y", 16)])
+    check(key("1", 18), "Wubi did not consume its candidate selection key")
+    check(client.text == "前你好你后" && !isValidRange(client.marked), "Wubi commit failed: \(client.text)")
+
+    selectMode(2)
+    type([("n", 45), ("i", 34), ("h", 4), ("c", 8)])
+    check(key(" ", 49), "double pinyin did not consume space")
+    check(client.text == "前你好你你好后" && !isValidRange(client.marked), "double pinyin commit failed: \(client.text)")
+
+    let toggle: NSEvent.ModifierFlags = [.control, .shift]
+    check(key(" ", 49, modifiers: toggle), "Chinese-to-English shortcut was not consumed")
+    let writes = client.writes
+    check(!key("a", 0) && client.writes == writes, "English mode intercepted normal typing")
+    check(key(" ", 49, modifiers: toggle), "English-to-Chinese shortcut was not consumed")
+    selectMode(0)
+    type(nihao)
+    check(key("\u{1b}", 53), "Rime did not consume Escape while composing")
+    check(client.text == "前你好你你好后" && !isValidRange(client.marked), "Escape left unconfirmed keyboard text")
+    check(!key("c", 8, modifiers: .command), "Rime intercepted the app's copy shortcut")
+
+    type(nihao)
+    let id = currentClientID(controller)
+    controller.receive(["type": "begin", "client_id": id, "utterance_id": "after-keyboard", "seq": 1])
+    check(client.text == "前你好你你好你好后" && !isValidRange(client.marked), "dictation began with unresolved keyboard preedit: \(client.text)")
+    controller.receive(["type": "update", "client_id": id, "utterance_id": "after-keyboard", "seq": 2,
+                        "text": "语音", "final": false])
+    check(client.text == "前你好你你好你好语音后" && isValidRange(client.marked), "voice partial did not take over at the keyboard caret")
+    controller.receive(["type": "update", "client_id": id, "utterance_id": "after-keyboard", "seq": 3,
+                        "text": "语音完成", "final": true])
+    check(client.text == "前你好你你好你好语音完成后" && !isValidRange(client.marked), "voice commit overwrote keyboard text")
+
+    type(nihao)
+    let reentrantBegin = "during-keyboard-commit"
+    client.onInsert = {
+        controller.receive(["type": "begin", "client_id": id, "utterance_id": reentrantBegin, "seq": 1])
+        check(currentSession(controller)?.utteranceID != reentrantBegin, "voice begin ran inside the keyboard commit")
+    }
+    check(key(" ", 49), "keyboard could not resume after dictation")
+    check(client.text == "前你好你你好你好语音完成你好后" && !isValidRange(client.marked), "keyboard commit overwrote voice text")
+    check(currentSession(controller)?.utteranceID == reentrantBegin && currentSession(controller)?.phase == .listening,
+          "reentrant voice begin was not delivered after the keyboard commit")
+    controller.deactivateServer(client)
+    print("PASS Rime pinyin, Wubi, double pinyin, English shortcut and keyboard/dictation handoff")
+}
+#endif
+
+if CommandLine.arguments.contains("--rime") {
+    #if canImport(CRime)
+    let arguments = CommandLine.arguments
+    check(arguments.count == 3, "expected --rime <shared-data-directory>")
+    let sharedData = URL(fileURLWithPath: arguments[2], isDirectory: true)
+    let userData = FileManager.default.temporaryDirectory.appendingPathComponent("mythlink-rime-test-\(UUID())", isDirectory: true)
+    do {
+        defer { try? FileManager.default.removeItem(at: userData) }
+        runRimeSmoke(sharedData: sharedData, userData: userData)
+    }
+    #else
+    check(false, "the controller smoke requires a Rime-enabled build")
+    #endif
+    exit(0)
+}
 
 do {
     let service = IMEService.shared
@@ -1205,7 +1323,7 @@ do {
     late.flags = .maskCommand; late.setIntegerValueField(.eventSourceUserData, value: ownTag)
     check(controller.handle(NSEvent(cgEvent: late), client: client), "late own copy key was not consumed")
     RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.03))
-    let queued = Mirror(reflecting: controller).children.first { $0.label == "clipboardMessages" }!.value as! [[String: Any]]
+    let queued = Mirror(reflecting: controller).children.first { $0.label == "deferredMessages" }!.value as! [[String: Any]]
     check(queued.isEmpty && currentSession(controller)?.phase != .dictated, "deferred reset was lost after copy cleanup")
     controller.deactivateServer(client)
     print("PASS B84 controller serializes copy keys host messages and late delivery")
@@ -1223,7 +1341,7 @@ do {
     environment.onCopy = { _ in
         controller.receive(["type": "reset", "all": true])
         controller.deactivateServer(client)
-        let queued = Mirror(reflecting: controller).children.first { $0.label == "clipboardMessages" }!.value as! [[String: Any]]
+        let queued = Mirror(reflecting: controller).children.first { $0.label == "deferredMessages" }!.value as! [[String: Any]]
         check(queued.isEmpty, "old activation retained deferred reset for the next input session")
     }
     check(active.read(.prefix(tail: 0), validationStage: "retire") == nil, "retired activation returned a copy receipt")

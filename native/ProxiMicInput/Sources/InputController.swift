@@ -305,6 +305,13 @@ final class ProxiMicInputController: IMKInputController {
     private var activationApplication = ""
     private var ownsActivation: Bool { IMEService.shared.activation.owns(self, activationLease) }
     private let panel = ActionPanel()
+    var makeKeyboardSession: (() -> RimeSession?)?
+    private var rimeConfigured: Bool { makeKeyboardSession != nil || RimeSession.isConfigured }
+    private var rimeSession: RimeSession?
+    private var rimeSchema: RimeSchema?
+    private var rimeComposition: RimeComposition?
+    private var rimePanel: RimeCandidatePanel?
+    private var rimeWriteInProgress = false
     private var strokePanel: StrokeCandidatePanel?
     private var strokeCode = ""
     private var strokeCandidates: [String] = []
@@ -337,6 +344,7 @@ final class ProxiMicInputController: IMKInputController {
         activated && ownsActivation && !preparingActivation && !isWriting && !strokeActive
             && pendingBeginID == nil && adapter?.clipboardReadInProgress != true
             && adapter?.clientOperationPending != true
+            && rimeComposition == nil
             && session?.hasComposition != true && session?.awaitingReadback != true
             && !(session.map { [.listening, .finishing, .editing, .polishing].contains($0.phase) } ?? false)
     }
@@ -421,6 +429,7 @@ final class ProxiMicInputController: IMKInputController {
         timer?.invalidate()
         timer = nil
         panel.hide()
+        discardRime()
         undoHistory.clear()
         strokePanel?.hide()
         strokeCode = ""
@@ -439,6 +448,7 @@ final class ProxiMicInputController: IMKInputController {
             previous.timer?.invalidate()
             previous.timer = nil
             previous.panel.hide()
+            previous.discardRime()
             previous.strokePanel?.hide()
             previous.strokeCode = ""
             previous.strokeCandidates = []
@@ -530,7 +540,7 @@ final class ProxiMicInputController: IMKInputController {
             marked: { [weak nextAdapter] in nextAdapter?.client.markedRange() ?? unspecifiedRange }))
         clipboardReader.record = { [weak selectionDriver] event in selectionDriver?.record(event) }
         clipboardReader.onFinished = { [weak self] in
-            DispatchQueue.main.async { [weak self] in self?.drainClipboardMessages() }
+            DispatchQueue.main.async { [weak self] in self?.drainDeferredMessages() }
         }
         nextAdapter.configureClipboardReader(clipboardReader, allowed: { [weak self] in
             guard let self else { return false }
@@ -564,10 +574,13 @@ final class ProxiMicInputController: IMKInputController {
     }
 
     private func retireActivation(_ event: String, reason: String) {
-        clipboardMessages.removeAll()
+        let lease = activationLease
+        if activated && ownsActivation && !isWriting { finishRime() }
+        guard activationLease == lease else { return }
+        discardRime()
+        deferredMessages.removeAll()
         clearStroke()
         traceLifecycle(event)
-        let lease = activationLease
         activated = false
         preparingActivation = false
         activationTimer?.invalidate()
@@ -600,7 +613,117 @@ final class ProxiMicInputController: IMKInputController {
         super.inputControllerWillClose()
     }
 
-    override func hidePalettes() { panel.hide(); strokePanel?.hide() }
+    override func hidePalettes() { panel.hide(); strokePanel?.hide(); rimePanel?.hide() }
+
+    override func menu() -> NSMenu! {
+        guard rimeConfigured else { return super.menu() }
+        let menu = NSMenu()
+        let mode = RimeKeyboardMode.current
+        for (index, option) in RimeKeyboardMode.allCases.enumerated() {
+            let item = menu.addItem(withTitle: option.title, action: #selector(chooseRimeMode(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = index
+            item.state = mode == option ? .on : .off
+        }
+        return menu
+    }
+
+    @objc private func chooseRimeMode(_ sender: Any) {
+        let item = sender as? NSMenuItem ?? (sender as? NSDictionary)?[kIMKCommandMenuItemName] as? NSMenuItem
+        guard let index = item?.tag, RimeKeyboardMode.allCases.indices.contains(index) else { return }
+        changeRimeMode(to: RimeKeyboardMode.allCases[index])
+    }
+
+    private func changeRimeMode(to mode: RimeKeyboardMode) {
+        guard mode != RimeKeyboardMode.current else { return }
+        finishRime()
+        RimeKeyboardMode.current = mode
+    }
+
+    private func discardRime() {
+        rimeComposition = nil
+        rimeSession?.clear()
+        rimePanel?.hide()
+    }
+
+    private func finishRime() {
+        guard rimeComposition != nil, let rimeSession, let adapter,
+              activated, ownsActivation, !isWriting else { return }
+        showRimeResult(rimeSession.finish(), in: adapter)
+    }
+
+    private func handleRime(_ event: NSEvent) -> Bool {
+        guard rimeConfigured, activated, ownsActivation, !preparingActivation, !isWriting,
+              !strokeActive, pendingBeginID == nil, let adapter, !adapter.clientOperationPending,
+              session?.hasComposition != true, session?.awaitingReadback != true else { return false }
+        let mode = RimeKeyboardMode.current
+        if RimeKeyboardEvent.togglesEnglish(event) {
+            if !event.isARepeat {
+                changeRimeMode(to: mode == .english ? .lastChinese : .english)
+            }
+            return true
+        }
+        guard let schema = mode.schema, let key = RimeKeyboardEvent.key(event) else {
+            finishRime()
+            return false
+        }
+        if rimeComposition == nil && !(33...126).contains(key.code) { return false }
+        if rimeSession == nil {
+            rimeSession = makeKeyboardSession.map { $0() } ?? RimeSession()
+        }
+        guard let rimeSession else { return false }
+        if rimeSchema != schema {
+            finishRime()
+            guard activated, ownsActivation, self.adapter === adapter,
+                  rimeSession.selectSchema(schema) else { return false }
+            rimeSchema = schema
+        }
+        let result = rimeSession.processKey(key.code, modifiers: key.modifiers)
+        showRimeResult(result, in: adapter)
+        if !result.handled { finishRime() }
+        return result.handled
+    }
+
+    private func showRimeResult(_ result: RimeKeyResult, in adapter: NativeInputClient) {
+        guard activated, ownsActivation, !isWriting, self.adapter === adapter else { return }
+        let previous = rimeComposition
+        let next = result.composition
+        if previous == nil && next == nil && result.commit == nil { return }
+        rimeComposition = next
+        isWriting = true
+        rimeWriteInProgress = true
+        defer {
+            isWriting = false
+            rimeWriteInProgress = false
+            drainDeferredMessages()
+        }
+        if let commit = result.commit {
+            adapter.commit(commit)
+        } else if previous != nil && next == nil {
+            adapter.commit("")
+        }
+        guard activated, ownsActivation, self.adapter === adapter else { return }
+        guard let next else { rimePanel?.hide(); return }
+        if result.commit != nil || previous?.text != next.text || previous?.selection != next.selection {
+            adapter.mark(next.text, selection: next.selection)
+        }
+        guard activated, ownsActivation, self.adapter === adapter else { return }
+        let caret = adapter.caret(compositionLength: next.text.utf16.count, trace: false)
+        guard activated, ownsActivation, self.adapter === adapter else { return }
+        let level = adapter.client.windowLevel()
+        guard activated, ownsActivation, self.adapter === adapter else { return }
+        if rimePanel == nil, !next.candidates.isEmpty {
+            let panel = RimeCandidatePanel()
+            panel.choose = { [weak self] index in
+                guard let self, self.activated, self.ownsActivation, !self.isWriting,
+                      self.rimeComposition?.candidates.indices.contains(index) == true,
+                      let rimeSession = self.rimeSession, let adapter = self.adapter else { return }
+                self.showRimeResult(rimeSession.selectCandidate(index), in: adapter)
+            }
+            rimePanel = panel
+        }
+        rimePanel?.update(next, caret: caret, clientLevel: level)
+    }
 
     override func recognizedEvents(_ sender: Any!) -> Int {
         // Geometry-only ACKs normalize full-composition selections. Observe
@@ -664,6 +787,9 @@ final class ProxiMicInputController: IMKInputController {
             IMEService.shared.clearSuggestion(reason: "user_input")
         }
         if event.type == .leftMouseDown {
+            let lease = activationLease
+            finishRime()
+            guard activated, ownsActivation, activationLease == lease else { return false }
             strokeCorrection?.invalidate("光标已移动，未继续关联手写词")
             clearStroke(ending: strokeSessionID.isEmpty)
             if session?.active == true || undoHistory.enabled || adapter?.clientOperationPending == true {
@@ -690,7 +816,7 @@ final class ProxiMicInputController: IMKInputController {
             strokeCorrection?.backspace()
         } else { strokeCorrection?.invalidate("键盘输入已接管，未继续关联手写词") }
         clearStroke(ending: strokeSessionID.isEmpty)
-        guard let session else { return false }
+        guard let session else { return handleRime(event) }
         if matches(IMEService.shared.cancelShortcut, event: event),
            session.active || session.canSystemUndo || (session.phase == .undone && undoHistory.count > 0) {
             cancelCurrentOrHistory()
@@ -699,12 +825,12 @@ final class ProxiMicInputController: IMKInputController {
         if session.phase == .error {
             lastLifecycleEvent = "keyboard_input"
             invalidate("键盘输入已接管本句")
-            return false
+            return handleRime(event)
         }
         guard session.active else {
             if session.systemUndoTrial { invalidate("键盘输入已接管本句") }
             else { undoHistory.clear(); sendState() }
-            return false
+            return handleRime(event)
         }
         if (event.keyCode == 36 || event.keyCode == 76), [.listening, .finishing].contains(session.phase) {
             perform { $0.finish() }
@@ -712,12 +838,15 @@ final class ProxiMicInputController: IMKInputController {
         }
         lastLifecycleEvent = "keyboard_input"
         invalidate("键盘输入已接管本句")
-        // This component intentionally has no Pinyin engine. Ordinary keys go to the client.
-        return false
+        return handleRime(event)
     }
 
     override func commitComposition(_ sender: Any!) {
         if adapter?.clipboardReadInProgress == true { return }
+        if rimeComposition != nil {
+            if !activationSenders.isKnownRetired(sender as AnyObject?) { finishRime() }
+            return
+        }
         if strokeActive {
             if !isWriting { clearStroke() }
             return
@@ -811,16 +940,16 @@ final class ProxiMicInputController: IMKInputController {
         return event.charactersIgnoringModifiers?.lowercased() == key
     }
 
-    private var clipboardMessages: [[String: Any]] = []
-    private func drainClipboardMessages() {
-        guard adapter?.clipboardReadInProgress != true else { return }
-        let messages = clipboardMessages; clipboardMessages = []
+    private var deferredMessages: [[String: Any]] = []
+    private func drainDeferredMessages() {
+        guard !rimeWriteInProgress, adapter?.clipboardReadInProgress != true else { return }
+        let messages = deferredMessages; deferredMessages = []
         for message in messages { receive(message) }
     }
 
     func receive(_ message: [String: Any]) {
-        if adapter?.clipboardReadInProgress == true {
-            clipboardMessages.append(message)
+        if rimeWriteInProgress || adapter?.clipboardReadInProgress == true {
+            deferredMessages.append(message)
             return
         }
         guard activated, ownsActivation, !preparingActivation, let adapter, let type = message["type"] as? String else { return }
@@ -859,6 +988,8 @@ final class ProxiMicInputController: IMKInputController {
                 pendingBeginID == utteranceID && activated && ownsActivation
                     && currentClientID == requestedClientID && self.adapter === adapter
             }
+            finishRime()
+            guard ownsBegin() else { return }
             if let session, session.phase == .error, session.hasComposition || session.awaitingReadback {
                 // A queued tap may predate ready=false. Keep the old ownership
                 // proof until recovery completes, but retire the new request.
@@ -1129,7 +1260,7 @@ final class ProxiMicInputController: IMKInputController {
         do {
             guard !token.isEmpty, let saved, saved.token == token,
                   saved.session.utteranceID == utteranceID, !isWriting, !strokeActive,
-                  session == nil, saved.application == activationApplication else {
+                  rimeComposition == nil, session == nil, saved.application == activationApplication else {
                 throw CompositionError.interrupted("原输入会话已失效，未恢复语音操作")
             }
             isWriting = true
@@ -1227,6 +1358,8 @@ final class ProxiMicInputController: IMKInputController {
         switch type {
         case "stroke_begin":
             guard !token.isEmpty, !strokeActive || token == strokeSessionID else { return }
+            finishRime()
+            guard activated, ownsActivation, currentClientID == clientID, self.adapter === adapter else { return }
             let context = try? adapter.snapshotForBeginning()
             guard activated, ownsActivation, currentClientID == clientID, self.adapter === adapter else { return }
             guard let context, isValidRange(context.selection) else {
@@ -1277,6 +1410,8 @@ final class ProxiMicInputController: IMKInputController {
             let prediction = code.isEmpty && message["prediction"] as? Bool == true
                 && strokeActive && !token.isEmpty && !candidates.isEmpty
             if code.isEmpty && !prediction { clearStroke(notify: false, ending: token.isEmpty); return }
+            finishRime()
+            guard activated, ownsActivation, currentClientID == clientID, self.adapter === adapter else { return }
             // A completed voice sentence can yield ownership without rewriting it.
             if strokeCode.isEmpty, session?.active == true {
                 invalidate("笔画输入已接管")

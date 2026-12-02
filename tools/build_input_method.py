@@ -46,6 +46,16 @@ def input_fingerprint(root):
         'sdk': subprocess.check_output(['xcrun', '--show-sdk-version'], text=True).strip(),
     }
     digest.update(json.dumps(settings, sort_keys=True).encode())
+    if os.environ.get('MYTHLINK_ENABLE_RIME') == '1':
+        rime = root / '.runtime/rime'
+        required = ('include/rime_api.h', 'lib/librime.1.dylib', 'shared/build/default.yaml')
+        if not all((rime / name).is_file() for name in required):
+            raise RuntimeError('Rime is required for this build. Run scripts/setup-rime-macos.sh first.')
+        for path in sorted(rime.rglob('*')):
+            if path.is_file():
+                content = path.read_bytes()
+                digest.update(path.relative_to(rime).as_posix().encode() + b'\0')
+                digest.update(hashlib.sha256(content).digest())
     return digest.hexdigest()
 
 

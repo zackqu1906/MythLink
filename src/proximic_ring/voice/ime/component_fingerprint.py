@@ -18,6 +18,7 @@ def source_fingerprint(root: Path) -> str:
         "src/proximic_ring/voice/ime/component_fingerprint.py",
     )]
     paths += sorted((root / "native/ProxiMicInput/Sources").glob("*.swift"))
+    paths += sorted((root / "native/ProxiMicInput/CRime").glob("*.*"))
     paths += sorted(path for path in (root / "native/ProxiMicInput/Resources").rglob("*")
                     if path.is_file() and path.name != ".DS_Store")
     digest = hashlib.sha256()

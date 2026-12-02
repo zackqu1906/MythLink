@@ -16,6 +16,22 @@
 
 组件输出到 `.build/input-method/ProxiMicInput.app`。`scripts/build-macos.sh` 调用同一入口，并将该组件及 `InputMethodAdmin` 放入主应用。构建号从 72 基线按源码和工具链指纹递增；相同输入沿用已有构建号。错误标签与选区日志文件名读取实际构建号，不固定为 B72。普通组件构建不会安装或切换输入法。
 
+## Rime 中文键盘试用
+
+在 macOS 上准备词库并构建输入法。第一步下载固定版本的 Rime 和方案原始数据，在本机预编译词库。签名使用本项目现有的 macOS 构建配置。
+
+```sh
+bash scripts/setup-rime-macos.sh
+MYTHLINK_ENABLE_RIME=1 /bin/zsh scripts/build-input-method.sh
+MYTHLINK_ENABLE_RIME=1 bash scripts/start-ui.sh
+```
+
+在 MythLink 设置中安装或更新输入法，再选中 macOS 菜单栏里的「Mythlink 语音」。在同一输入源菜单可选「拼音」「五笔 86」「小鹤双拼」和「英文」。按 `Control + Shift + Space` 在英文和上一次选用的中文方案间切换。候选可用空格、数字或鼠标选取，`Page Up`／`Page Down` 翻页，`Esc` 取消组字。启动听写前，输入法会先确认当前键盘组字，再从同一光标位置开始听写。
+
+键盘组字和用户词频在本机处理。Rime 用户目录为 `~/Library/Application Support/Mythlink/Rime`。试用版默认使用朙月拼音简化字，双拼固定使用小鹤键位。要将 Rime 放入完整 macOS 安装包，构建时同样设置 `MYTHLINK_ENABLE_RIME=1`。
+
+准备词库后可运行 `/bin/zsh scripts/test-input-method.sh --rime`，在本地 IMK 测试编辑器里核对三种输入方案和听写接续。
+
 ## 编辑与撤销约定
 
 - 编辑只选取本次上文，先用 AX；确定不可用时退回 `⌘⇧↑`。通过选区校验后由 IMK 提交，光标后的内容不参与重写。

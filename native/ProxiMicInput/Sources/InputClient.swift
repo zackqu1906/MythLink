@@ -562,6 +562,10 @@ final class NativeInputClient: HandoffClient {
         return text
     }
     func mark(_ text: String) {
+        mark(text, selection: NSRange(location: (text as NSString).length, length: 0))
+    }
+
+    func mark(_ text: String, selection markedSelection: NSRange) {
         if modelContextHint != nil {
             let range = hintedMarkedRange ?? selection()
             modelContextHint = updatedHint(in: range, with: text)
@@ -576,7 +580,7 @@ final class NativeInputClient: HandoffClient {
             .underlineColor: NSColor.textColor
         ]
         let marked = NSAttributedString(string: text, attributes: attributes)
-        client.setMarkedText(marked, selectionRange: NSRange(location: marked.length, length: 0), replacementRange: unspecifiedRange)
+        client.setMarkedText(marked, selectionRange: markedSelection, replacementRange: unspecifiedRange)
     }
     func commit(_ text: String) {
         let generation = hintGeneration

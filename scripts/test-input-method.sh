@@ -3,6 +3,25 @@ set -euo pipefail
 TASK_ROOT="${0:A:h:h}"
 BUILD_ROOT="$TASK_ROOT/.build/input-method"
 mkdir -p "$BUILD_ROOT/module-cache"
+# Run the production activation callbacks against local, reentrant IMK clients.
+ACTIVATION_SOURCES=("$TASK_ROOT"/native/ProxiMicInput/Sources/*.swift)
+ACTIVATION_SOURCES=("${(@)ACTIVATION_SOURCES:#*/main.swift}")
+ACTIVATION_SOURCES=("${(@)ACTIVATION_SOURCES:#*/ActionPanel.swift}")
+ACTIVATION_SOURCES=("${(@)ACTIVATION_SOURCES:#*/StrokeCandidatePanel.swift}")
+if [[ "${1:-}" == --rime ]]; then
+  RIME_ROOT="$TASK_ROOT/.runtime/rime"
+  if [[ ! -f "$RIME_ROOT/shared/build/default.yaml" ]]; then
+    print -u2 -- "Run scripts/setup-rime-macos.sh before running Rime tests."
+    exit 1
+  fi
+  xcrun swiftc -swift-version 5 -module-cache-path "$BUILD_ROOT/module-cache" \
+    -framework AppKit -framework InputMethodKit -framework Carbon \
+    -I "$TASK_ROOT/native/ProxiMicInput/CRime" -Xcc "-I$RIME_ROOT/include" \
+    "$RIME_ROOT/lib/librime.1.dylib" -Xlinker -rpath -Xlinker "$RIME_ROOT/lib" \
+    "${ACTIVATION_SOURCES[@]}" "$TASK_ROOT/native/ProxiMicInput/Tests/Activation/main.swift" \
+    -o "$BUILD_ROOT/activation-rime-tests"
+  exec "$BUILD_ROOT/activation-rime-tests" --rime "$RIME_ROOT/shared"
+fi
 xcrun swiftc -swift-version 5 -module-cache-path "$BUILD_ROOT/module-cache" -framework AppKit \
   "$TASK_ROOT/scripts/InputSourceSelection.swift" \
   "$TASK_ROOT/native/ProxiMicInput/Tests/SourceSelection/main.swift" -o "$BUILD_ROOT/source-selection-tests"
@@ -78,11 +97,6 @@ xcrun swiftc -swift-version 5 -module-cache-path "$BUILD_ROOT/module-cache" -fra
   "$TASK_ROOT/native/ProxiMicInput/Sources/CompositionHandoff.swift" \
   "$TASK_ROOT/native/ProxiMicInput/Tests/Handoff/main.swift" -o "$BUILD_ROOT/handoff-tests"
 "$BUILD_ROOT/handoff-tests"
-# Run the production activation callbacks against local, reentrant IMK clients.
-ACTIVATION_SOURCES=("$TASK_ROOT"/native/ProxiMicInput/Sources/*.swift)
-ACTIVATION_SOURCES=("${(@)ACTIVATION_SOURCES:#*/main.swift}")
-ACTIVATION_SOURCES=("${(@)ACTIVATION_SOURCES:#*/ActionPanel.swift}")
-ACTIVATION_SOURCES=("${(@)ACTIVATION_SOURCES:#*/StrokeCandidatePanel.swift}")
 xcrun swiftc -swift-version 5 -module-cache-path "$BUILD_ROOT/module-cache" \
   -framework AppKit -framework InputMethodKit -framework Carbon \
   "${ACTIVATION_SOURCES[@]}" "$TASK_ROOT/native/ProxiMicInput/Tests/Activation/main.swift" \

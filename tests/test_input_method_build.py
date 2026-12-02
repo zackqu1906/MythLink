@@ -159,6 +159,29 @@ def test_ime_changes_increment_once(build_repo, monkeypatch, change):
     assert payload_info(build_repo)['CFBundleVersion'] == '3'
 
 
+def test_rime_profile_and_dependencies_change_build_number(build_repo, monkeypatch):
+    builder.build(build_repo)
+    assert payload_info(build_repo)['CFBundleVersion'] == '2'
+
+    monkeypatch.setenv('MYTHLINK_ENABLE_RIME', '1')
+    with pytest.raises(RuntimeError, match='setup-rime-macos.sh'):
+        builder.input_fingerprint(build_repo)
+
+    rime = build_repo / '.runtime/rime'
+    for name in ('include/rime_api.h', 'lib/librime.1.dylib', 'shared/build/default.yaml'):
+        path = rime / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('fixture')
+    builder.build(build_repo)
+    assert payload_info(build_repo)['CFBundleVersion'] == '3'
+    builder.build(build_repo)
+    assert payload_info(build_repo)['CFBundleVersion'] == '3'
+
+    (rime / 'shared/build/default.yaml').write_text('updated fixture')
+    builder.build(build_repo)
+    assert payload_info(build_repo)['CFBundleVersion'] == '4'
+
+
 def test_clean_rebuild_reuses_installed_fingerprint(build_repo):
     builder.build(build_repo)
     before = payload_info(build_repo)
