@@ -36,6 +36,7 @@ final class ActionPanel {
     func position(caret: NSRect?, clientLevel: Int32) {}
 }
 final class StrokeCandidatePanel {
+    static let punctuationSymbols = ["，", "。", "？", "、", "“", "”", "；", "《", "》", "！", "（", "）", "……", "——", "："]
     static var visible = false
     static var canShow = true
     static var lastTrace: [[Double]] = []
@@ -48,7 +49,8 @@ final class StrokeCandidatePanel {
     func selection(phase: String, progress: Double, direction: String,
                    origin: [Double], points: [[Double]], selectDistance: Double,
                    clearArmed: Bool = false, clearDistance: Double = 30, clearProgress: Double = 0,
-                   correctionArmed: Bool = false, correctionProgress: Double = 0) {}
+                   correctionArmed: Bool = false, correctionProgress: Double = 0,
+                   punctuationPull: [String: Any] = [:]) {}
     func correction(enabled: Bool, text: String, message: String, busy: Bool, canUndo: Bool) {}
     func position(caret: NSRect?, clientLevel: Int32) {}
     func trace(points: [[Double]], finished: Bool, style: [String: Any]) { Self.lastTrace = points }

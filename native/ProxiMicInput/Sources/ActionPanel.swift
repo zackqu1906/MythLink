@@ -37,6 +37,7 @@ final class ActionPanel: NSObject {
     private var resizeTarget: NSSize?
     private var shouldShow = false
     private var anchor = ActionPanelAnchor()
+    private var settledResult = false
     private var busy = false
     var needsPosition: Bool { shouldShow && (anchor.needsCaret || !panel.isVisible) }
     var positioningDiagnostics: [String: Any] {
@@ -237,6 +238,7 @@ final class ActionPanel: NSObject {
 
     func update(_ session: CompositionSession, historyDepth: Int = 0, redoAvailable: Bool = false, redoEnabled: Bool = true,
                 retryAvailable: Bool = false, historyActionMode: String = "next", manualPolish: Bool = true) {
+        settledResult = [.dictated, .edited, .undone, .interrupted, .error].contains(session.phase)
         anchor.update(utteranceID: session.utteranceID,
                       editing: session.phase == .editing || session.phase == .polishing ||
                           (session.automaticMode && (session.phase == .finishing ||
@@ -294,12 +296,13 @@ final class ActionPanel: NSObject {
         if animateState && undoCheck.isHidden { VoiceHudMotion.transition(stack) }
         undoCheck.playIfVisible()
         if let origin = anchor.heldOrigin, panel.frame.origin != origin { panel.setFrameOrigin(origin) }
-        if [.dictated, .edited, .undone, .interrupted, .error].contains(session.phase) {
+        if settledResult {
             dismissTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in self?.hide() }
         }
     }
 
     func showSent() {
+        settledResult = false
         undoCheck.hide()
         finishAvailable = false
         dismissTimer?.invalidate()
@@ -323,6 +326,7 @@ final class ActionPanel: NSObject {
     }
 
     func showNotice(_ text: String) {
+        settledResult = false
         undoCheck.hide()
         finishAvailable = false
         dismissTimer?.invalidate()
@@ -354,7 +358,7 @@ final class ActionPanel: NSObject {
                    y: screen.visibleFrame.minY + panel.frame.height + InputPaletteStyle.caretGap + 40,
                    width: 1, height: 1)
         }
-        guard let caret = anchor.observe(caret, fallback: fallback),
+        guard let caret = anchor.observe(caret, fallback: fallback, settled: settledResult),
               let screen = NSScreen.screens.first(where: { $0.frame.intersects(caret.insetBy(dx: -1, dy: -1)) }) else {
             panel.orderOut(nil)
             return

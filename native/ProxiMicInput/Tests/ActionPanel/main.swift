@@ -224,18 +224,24 @@ try capture("edited")
 var reportedFrames: [[Double]] = []
 palette.onPosition = { reportedFrames.append($0) }
 check(palette.needsPosition, "completed edit flag still blocks position refresh")
-palette.position(caret: newCaret, clientLevel: 0)
+func followSettledCaret(_ rect: NSRect) {
+    palette.position(caret: rect, clientLevel: 0)
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.12))
+    palette.position(caret: rect, clientLevel: 0)
+}
+followSettledCaret(newCaret)
 check(window.frame.origin.x == newCaret.minX && window.frame.origin != oldOrigin,
       "result panel stayed at the old preedit caret")
 let desktopTop = NSScreen.screens[0].frame.maxY - window.frame.maxY
 check(reportedFrames.last == [window.frame.minX, desktopTop, window.frame.width, window.frame.height],
       "host notice anchor does not match the visible voice panel")
+let frameCount = reportedFrames.count
 palette.position(caret: newCaret, clientLevel: 0)
-check(reportedFrames.count == 1, "unchanged voice panel repeatedly published its position")
+check(reportedFrames.count == frameCount, "unchanged voice panel repeatedly published its position")
 session.cancel(); palette.update(session)
 check(session.phase == .dictated && palette.needsPosition, "undo did not resume positioning")
 check(!undoCheck.isHidden && errorSymbol.isHidden, "restoring a committed edit lost its undo confirmation")
-palette.position(caret: oldCaret, clientLevel: 0)
+followSettledCaret(oldCaret)
 check(window.frame.origin.x == oldCaret.minX, "undo panel did not follow restored dictation")
 session.interrupt("鼠标操作已接管本句")
 palette.update(session)
@@ -282,6 +288,17 @@ palette.update(readySession)
 check(!polishHint.isHidden && polishHint.toolTip == "下滑 · 结束听写并润色本句", "final recognition wait lost the polish hint")
 readySession.update("下一句", final: true)
 palette.update(readySession)
+palette.position(caret: oldCaret, clientLevel: 0)
+let dictatedFrame = window.frame
+let screenCorner = NSRect(origin: NSScreen.screens[0].frame.origin, size: NSSize(width: 1, height: 16))
+// Replay a sidebar hover: the result leaves the editor for one or two
+// 30 Hz position polls, then the client reports the original caret again.
+for sample in [screenCorner, screenCorner, oldCaret, screenCorner, oldCaret] {
+    palette.position(caret: sample, clientLevel: 0)
+    check(window.isVisible && window.frame == dictatedFrame, "settled dictation flashed to the screen corner")
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 1.0 / 30))
+}
+print("PASS transient hover geometry never moves the settled dictation window")
 checkActionFit(2)
 check(cancelHint.title == "撤销" && polishHint.title == "润色", "settled actions lost their text captions")
 check(!polishHint.isHidden && editHint.isHidden && polishHint.toolTip == "下滑 · 润色本句", "dictated text is missing its polish hint")

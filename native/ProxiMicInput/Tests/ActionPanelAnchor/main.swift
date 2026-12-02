@@ -64,3 +64,20 @@ check(noGeometry.observe(nil, fallback: fallback) == caret, "temporary geometry 
 noGeometry.update(utteranceID: "another", editing: false, currentSize: size)
 check(noGeometry.observe(nil) == nil && !noGeometry.usingFallback, "new utterance inherited an old fallback")
 print("PASS fallback stays separate from caret, stays stable and resets for a new utterance")
+
+var settled = ActionPanelAnchor()
+settled.update(utteranceID: "hover", editing: false, currentSize: size)
+let corner = NSRect(x: 0, y: 0, width: 1, height: 16)
+check(settled.observe(caret, settled: true, now: 0) == caret, "first result caret was delayed")
+for start in [0.2, 0.5, 0.9] {
+    for elapsed in [0.0, 0.033, 0.050] {
+        check(settled.observe(corner, settled: true, now: start + elapsed) == caret, "short jump escaped")
+    }
+    check(settled.observe(caret, settled: true, now: start + 0.067) == caret, "hover changed result anchor")
+}
+check(settled.observe(nextCaret, settled: true, now: 1) == nextCaret, "nearby motion was delayed")
+check(settled.observe(corner, settled: true, now: 2) == nextCaret, "first distant sample jumped")
+check(settled.observe(nil, settled: true, now: 2.05) == nextCaret, "missing caret moved result")
+check(settled.observe(corner, settled: true, now: 2.11) == nextCaret, "a missing sample counted as confirmation")
+check(settled.observe(corner, settled: true, now: 2.22) == corner, "stable new location was never adopted")
+print("PASS settled results filter brief jumps and follow sustained caret movement")

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// Screen-space presentation state, separate from the editor's live selection.
@@ -9,6 +10,7 @@ struct ActionPanelAnchor {
     private var fallback: NSRect?
     private(set) var origin: NSPoint?
     private var heldSize: NSSize?
+    private var pendingMove: (caret: NSRect, since: TimeInterval)?
 
     var needsCaret: Bool { !holding || origin == nil }
     var usingFallback: Bool { caret == nil && fallback != nil }
@@ -19,6 +21,7 @@ struct ActionPanelAnchor {
             self.utteranceID = utteranceID
         }
         if editing && !holding {
+            pendingMove = nil
             holding = true
             if origin != nil { heldSize = currentSize }
         } else if !editing && holding {
@@ -31,10 +34,32 @@ struct ActionPanelAnchor {
         busy ? (heldSize ?? proposed) : proposed
     }
 
-    mutating func observe(_ next: NSRect?, fallback: NSRect? = nil) -> NSRect? {
-        if needsCaret, let next { caret = next }
+    mutating func observe(_ next: NSRect?, fallback: NSRect? = nil, settled: Bool = false,
+                          now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> NSRect? {
         if self.fallback == nil { self.fallback = fallback }
-        return caret ?? self.fallback
+        guard needsCaret, let next else {
+            pendingMove = nil
+            return caret ?? self.fallback
+        }
+        if settled, let caret {
+            // IMK can briefly report a screen-corner rect when a sidebar is
+            // hovered. Follow nearby motion immediately, but require a distant
+            // location to persist longer than those one- or two-poll excursions.
+            let tolerance = max(12, caret.height) * 2
+            func nearby(_ rect: NSRect) -> Bool {
+                abs(next.minX - rect.minX) <= tolerance && abs(next.minY - rect.minY) <= tolerance
+            }
+            if !nearby(caret) {
+                guard let pendingMove, nearby(pendingMove.caret) else {
+                    self.pendingMove = (next, now)
+                    return caret
+                }
+                guard now - pendingMove.since >= 0.1 else { return caret }
+            }
+        }
+        pendingMove = nil
+        caret = next
+        return next
     }
 
     mutating func place(_ proposed: NSPoint, size: NSSize) -> NSPoint {
