@@ -26,6 +26,7 @@ Item {
         }
         Label {
             objectName: row.descriptionObjectName
+            visible: row.description.length > 0
             width: parent.width; height: Math.max(implicitHeight, row.metadata ? 40 : 24)
             text: row.description; color: theme.muted; font.pixelSize: row.metadata ? 14 : 16
             lineHeightMode: Text.FixedHeight; lineHeight: row.metadata ? 22 : 24
