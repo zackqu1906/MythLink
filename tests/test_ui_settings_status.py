@@ -14,7 +14,13 @@ from PySide6.QtTest import QTest
 from proximic_ring.platforms.macos.mac_permissions import PermissionState
 from proximic_ring.voice.ime import input_method_install as installer_module
 from test_inline_ui import inline_ui
-from test_input_method_installer import installer, bundle
+from test_input_method_installer import installer, bundle, stamp
+
+
+@pytest.fixture(autouse=True)
+def use_test_installer_at_startup(installer, monkeypatch):
+    value, _, _ = installer
+    monkeypatch.setattr(installer_module, "InputMethodInstaller", lambda: value)
 
 
 def wait_for_version(component, expected):
@@ -26,13 +32,37 @@ def wait_for_version(component, expected):
     pytest.fail(f"Expected {expected}, got {component.inputMethodVersion}")
 
 
+def test_keyboard_settings_entry_uses_the_installed_native_preferences(inline_ui, installer):
+    controller, _, _, root, _ = inline_ui
+    value, _, calls = installer
+    bundle(value.destination, installer_module.BUNDLE_ID, "voice-only")
+    root.show()
+    QMetaObject.invokeMethod(root.findChild(QObject, "runtimeSettingsDialog"), "open")
+    QTest.qWait(50)
+    entry = root.findChild(QObject, "settingsKeyboardInputEntry")
+    assert entry is not None and not entry.property("visible")
+
+    stamp(value.destination, MythlinkRimeKeyboardSettings=True)
+    dictionary = value.destination / "Contents/Resources/Rime/default.yaml"
+    dictionary.parent.mkdir(parents=True)
+    dictionary.write_text("fixture")
+    controller.inlineInput.refreshInputMethodVersion()
+    wait_for_version(controller.inlineInput, "current")
+    assert entry.property("visible")
+    assert QMetaObject.invokeMethod(entry, "clicked")
+    for _ in range(150):
+        if [str(value.helper), "keyboard-settings"] in calls:
+            break
+        QTest.qWait(10)
+    assert calls.count([str(value.helper), "keyboard-settings"]) == 1
+
+
 @pytest.mark.parametrize("size", [(1200, 780), (940, 700)])
 def test_status_is_left_of_action_and_recovers_from_missing_permissions_and_old_version(
     inline_ui, installer, monkeypatch, tmp_path, size
 ):
     controller, bridge, _, root, _ = inline_ui
     value, _, calls = installer
-    monkeypatch.setattr(installer_module, "InputMethodInstaller", lambda: value)
     bundle(value.destination, installer_module.BUNDLE_ID, 'old', ('0.9.0', '1'))
     monitor = controller.inlineInput.permissions
     QTest.qWait(30)
@@ -121,10 +151,9 @@ def test_status_is_left_of_action_and_recovers_from_missing_permissions_and_old_
     QMetaObject.invokeMethod(item("runtimeSettingsDialog"), "close")
 
 
-def test_update_completion_rereads_version_even_when_the_installer_reports_success(inline_ui, installer, monkeypatch):
+def test_update_completion_rereads_version_even_when_the_installer_reports_success(inline_ui, installer):
     controller, _, _, _, _ = inline_ui
     value, _, calls = installer
-    monkeypatch.setattr(installer_module, "InputMethodInstaller", lambda: value)
     bundle(value.destination, installer_module.BUNDLE_ID, 'old', ('0.9.0', '1'))
     component = controller.inlineInput
     component.refreshInputMethodVersion()
@@ -140,11 +169,10 @@ def test_update_completion_rereads_version_even_when_the_installer_reports_succe
 
 @pytest.mark.parametrize("size", [(1200, 780), (940, 700)])
 def test_home_reports_old_input_method_and_clears_notice_after_real_update(
-    inline_ui, installer, monkeypatch, tmp_path, size
+    inline_ui, installer, tmp_path, size
 ):
     controller, _, _, root, event = inline_ui
     value, state, calls = installer
-    monkeypatch.setattr(installer_module, "InputMethodInstaller", lambda: value)
     bundle(value.destination, installer_module.BUNDLE_ID, 'old', ('0.9.0', '1'))
     root.resize(*size)
     root.setProperty('currentPage', 0)
@@ -231,7 +259,6 @@ def test_home_reports_old_input_method_and_clears_notice_after_real_update(
 def test_manual_activation_opens_settings_and_refreshes_after_user_returns(inline_ui, installer, monkeypatch):
     controller, _, _, root, event = inline_ui
     value, state, calls = installer
-    monkeypatch.setattr(installer_module, "InputMethodInstaller", lambda: value)
     component = controller.inlineInput
     event(phase="idle", ready=False)
     state["enabled"] = False

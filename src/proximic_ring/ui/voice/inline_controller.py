@@ -35,6 +35,7 @@ class InlineInputController(QObject):
     _received = Signal(object)
     _installationFinished = Signal(str, object)
     _inputMethodChecked = Signal(object)
+    _keyboardSettingsOpened = Signal(str)
     editIntentConfirmed = Signal(int)
     editRequested = Signal(object, str, str, object)
     dictationPreviewEvent = Signal(object)
@@ -106,6 +107,9 @@ class InlineInputController(QObject):
         self._transport_error = ""
         self._installing = False
         self._input_method_version = dict(state="unknown", text="版本待确认", current=False, detail="")
+        self._keyboard_settings_available = False
+        self._keyboard_settings_error = ""
+        self._keyboard_settings_opening = False
         self._installation_message = ""
         self._install_settings = getattr(parent, "_settings", None)
         self._last_install_report = {}
@@ -120,6 +124,7 @@ class InlineInputController(QObject):
         self._check_input_method_again = False
         self._inputMethodChecked.connect(self._input_method_checked)
         self._installationFinished.connect(self._installation_finished)
+        self._keyboardSettingsOpened.connect(self._keyboard_settings_opened)
         self._reply_stage = ""
         from .input_source_activation import WindowsInputSourceActivation
         self._source_switch_factory = source_switch_factory or (WindowsInputSourceActivation if self._windows else InputSourceActivation)
@@ -214,6 +219,14 @@ class InlineInputController(QObject):
     def inputMethodVersion(self):
         return self._input_method_version
 
+    @Property(bool, notify=changed)
+    def keyboardSettingsAvailable(self):
+        return self._keyboard_settings_available
+
+    @Property(str, notify=changed)
+    def keyboardSettingsError(self):
+        return self._keyboard_settings_error
+
     @Property(bool, constant=True)
     def windowsInputMethodSetup(self):
         if sys.platform != "win32":
@@ -251,6 +264,10 @@ class InlineInputController(QObject):
             self._check_input_method_again = True
             return
         installer = InputMethodInstaller()
+        available = installer.keyboard_settings_available
+        if self._keyboard_settings_available != available:
+            self._keyboard_settings_available = available
+            self.changed.emit()
         state = installer.version_status()
         if not state["current"]:
             self._set_input_method_version(state)
@@ -365,6 +382,33 @@ class InlineInputController(QObject):
             QDesktopServices.openUrl(QUrl("x-apple.systempreferences:com.apple.Keyboard-Settings.extension"))
         elif sys.platform == "win32":
             QDesktopServices.openUrl(QUrl("ms-settings:typing"))
+
+    @Slot()
+    def openKeyboardSettings(self):
+        if not self._keyboard_settings_available or self._keyboard_settings_opening or self._installing or self._closed:
+            return
+        self._keyboard_settings_opening = True
+
+        def open_settings():
+            from ...voice.ime.input_method_install import InputMethodInstaller
+            error = ""
+            try:
+                InputMethodInstaller().open_keyboard_settings()
+            except (OSError, RuntimeError) as exc:
+                error = "无法打开键盘设置。" + str(exc)
+            try:
+                self._keyboardSettingsOpened.emit(error)
+            except RuntimeError:
+                pass  # The window may have closed while opening the native settings.
+
+        threading.Thread(target=open_settings, name="MythlinkKeyboardSettings", daemon=True).start()
+
+    @Slot(str)
+    def _keyboard_settings_opened(self, error):
+        self._keyboard_settings_opening = False
+        if self._keyboard_settings_error != error:
+            self._keyboard_settings_error = error
+            self.changed.emit()
 
     def _routing_version_error(self, mode):
         if not self._windows:

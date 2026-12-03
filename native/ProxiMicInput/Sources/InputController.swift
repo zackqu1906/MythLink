@@ -625,7 +625,21 @@ final class ProxiMicInputController: IMKInputController {
             item.tag = index
             item.state = mode == option ? .on : .off
         }
+        menu.addItem(.separator())
+        let settings = menu.addItem(withTitle: "输入法设置…", action: #selector(showSettingsFromMenu(_:)), keyEquivalent: "")
+        settings.target = self
+        settings.tag = -1
         return menu
+    }
+
+    @objc private func showSettingsFromMenu(_ sender: Any) { Self.showRimePreferences() }
+
+    static func showRimePreferences() {
+        guard RimeSession.isConfigured else { return }
+        DispatchQueue.main.async {
+            IMEService.shared.activeController?.finishRime()
+            RimeKeyboardPreferencesWindow.shared.present()
+        }
     }
 
     @objc private func chooseRimeMode(_ sender: Any) {
@@ -657,7 +671,7 @@ final class ProxiMicInputController: IMKInputController {
               !strokeActive, pendingBeginID == nil, let adapter, !adapter.clientOperationPending,
               session?.hasComposition != true, session?.awaitingReadback != true else { return false }
         let mode = RimeKeyboardMode.current
-        if RimeKeyboardEvent.togglesEnglish(event) {
+        if RimeKeyboardPreferences.englishToggleEnabled, RimeKeyboardEvent.togglesEnglish(event) {
             if !event.isARepeat {
                 changeRimeMode(to: mode == .english ? .lastChinese : .english)
             }
@@ -678,6 +692,7 @@ final class ProxiMicInputController: IMKInputController {
                   rimeSession.selectSchema(schema) else { return false }
             rimeSchema = schema
         }
+        rimeSession.setASCIIPunctuation(RimeKeyboardPreferences.asciiPunctuation)
         let result = rimeSession.processKey(key.code, modifiers: key.modifiers)
         showRimeResult(result, in: adapter)
         if !result.handled { finishRime() }

@@ -78,6 +78,25 @@ ColumnLayout {
             FigmaAction { objectName: "settingsAudioEntry"; text: "前往设置"; navigation: true; implicitHeight: 32; implicitWidth: 100; font.pixelSize: 14; leftPadding: 8; rightPadding: 8; onClicked: pane.audioRequested() }
         }
         PreferenceRow {
+            Layout.fillWidth: true
+            visible: pane.controller.inlineInput.keyboardSettingsAvailable
+            title: "键盘输入"
+            linked: true
+            FigmaAction {
+                objectName: "settingsKeyboardInputEntry"
+                text: "设置"
+                navigation: true
+                enabled: !pane.controller.inlineInput.installing
+                onClicked: pane.controller.inlineInput.openKeyboardSettings()
+            }
+        }
+        UiNotice {
+            Layout.fillWidth: true
+            visible: pane.controller.inlineInput.keyboardSettingsAvailable && text.length > 0
+            text: pane.controller.inlineInput.keyboardSettingsError
+            warning: true
+        }
+        PreferenceRow {
             Layout.fillWidth: true; title: "手势映射"; description: "全局与应用手势统一在戒指模块中编辑。"; linked: true
             FigmaAction { objectName: "settingsGesturesEntry"; text: "前往设置"; navigation: true; implicitHeight: 32; implicitWidth: 100; font.pixelSize: 14; leftPadding: 8; rightPadding: 8; onClicked: pane.gesturesRequested() }
         }

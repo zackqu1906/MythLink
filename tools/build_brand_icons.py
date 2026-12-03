@@ -61,6 +61,7 @@ def main():
     sizes = (16, 24, 32, 48, 64, 128, 256)
     write_ico(exports / "mythlink.ico", {size: images[size] for size in sizes})
     write_ime_icon(root)
+    write_macos_input_template(root)
     print("Exported Mythlink symbol and app icons from the original sidebar artwork.")
 
 
@@ -85,6 +86,27 @@ def write_ime_icon(root):
         painter.end()
         images[size] = icon
     write_ico(root / "native/ProxiMicInputWindows/MythlinkIme.ico", images)
+
+
+def write_macos_input_template(root):
+    from PySide6.QtCore import QByteArray, QMarginsF, QRectF, QSizeF
+    from PySide6.QtGui import QPageLayout, QPageSize, QPdfWriter
+
+    svg = ET.parse(root / "src/proximic_ring/ui/assets/mythlink-mark.svg").getroot()
+    path = svg.find("{http://www.w3.org/2000/svg}path").attrib["d"]
+    mark = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{svg.attrib["viewBox"]}">'
+            f'<path fill="black" d="{path}"/></svg>')
+    renderer = QSvgRenderer(QByteArray(mark.encode()))
+    assert renderer.isValid()
+    destination = root / "native/ProxiMicInput/Resources/MythlinkInputTemplate.pdf"
+    pdf = QPdfWriter(str(destination))
+    pdf.setTitle("MythLink")
+    pdf.setResolution(72)
+    pdf.setPageSize(QPageSize(QSizeF(22, 18), QPageSize.Unit.Point, "", QPageSize.SizeMatchPolicy.ExactMatch))
+    pdf.setPageMargins(QMarginsF(), QPageLayout.Unit.Point)
+    painter = QPainter(pdf)
+    renderer.render(painter, QRectF(2, 0, 18, 18))
+    painter.end()
 
 
 def write_ico(destination, images):

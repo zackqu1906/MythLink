@@ -7,5 +7,9 @@ let connectionName = Bundle.main.object(forInfoDictionaryKey: "InputMethodConnec
 let identifier = Bundle.main.bundleIdentifier ?? "com.proximic.inputmethod.ProxiMicVoice"
 let inputServer = IMKServer(name: connectionName, bundleIdentifier: identifier)
 IMEService.shared.start()
+if RimeSession.isConfigured {
+    RimeKeyboardPreferencesWindow.shared.listenForOpenRequests()
+    if CommandLine.arguments.contains("--keyboard-settings") { ProxiMicInputController.showRimePreferences() }
+}
 application.run()
 withExtendedLifetime(inputServer) {}

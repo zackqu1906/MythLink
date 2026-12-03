@@ -28,6 +28,8 @@ MYTHLINK_ENABLE_RIME=1 bash scripts/start-ui.sh
 
 在 MythLink 设置中安装或更新输入法，再选中 macOS 菜单栏里的「Mythlink 语音」。在同一输入源菜单可选「拼音」「五笔 86」「小鹤双拼」和「英文」。按 `Control + Shift + Space` 在英文和上一次选用的中文方案间切换。候选可用空格、数字或鼠标选取，`Page Up`／`Page Down` 翻页，`Esc` 取消组字。启动听写前，输入法会先确认当前键盘组字，再从同一光标位置开始听写。
 
+从 MythLink 应用的「设置 → 键盘输入」或 macOS 输入法菜单的「输入法设置…」可打开同一个设置窗口。可调整中文方案、候选横排或竖排、候选字号、中文或英文标点和中英文切换快捷键开关。
+
 键盘组字和用户词频在本机处理。Rime 用户目录为 `~/Library/Application Support/Mythlink/Rime`。试用版默认使用朙月拼音简化字，双拼固定使用小鹤键位。要将 Rime 放入完整 macOS 安装包，构建时同样设置 `MYTHLINK_ENABLE_RIME=1`。
 
 准备词库后可运行 `/bin/zsh scripts/test-input-method.sh --rime`，在本地 IMK 测试编辑器里核对三种输入方案和听写接续。

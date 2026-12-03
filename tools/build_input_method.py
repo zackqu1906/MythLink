@@ -120,6 +120,8 @@ def build(root):
         with (root / 'native/ProxiMicInput/Info.plist').open('rb') as stream:
             info = plistlib.load(stream)
         info['LSMinimumSystemVersion'] = deployment_target(root)
+        if os.environ.get('MYTHLINK_ENABLE_RIME') == '1':
+            info['MythlinkRimeKeyboardSettings'] = True
         fingerprint = input_fingerprint(root)
         info['CFBundleVersion'] = next_build_number(info, [
             output / 'ProxiMicInput.app/Contents/Info.plist',

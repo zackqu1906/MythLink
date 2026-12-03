@@ -50,6 +50,8 @@ def build_repo(tmp_path, monkeypatch):
     (root / 'tools').mkdir()
     (root / 'packaging').mkdir()
     shutil.copyfile(ROOT / 'packaging/macos-target.txt', root / 'packaging/macos-target.txt')
+    (root / 'packaging/icons').mkdir()
+    shutil.copyfile(ROOT / 'packaging/icons/mythlink.icns', root / 'packaging/icons/mythlink.icns')
     shutil.copyfile(ROOT / 'tools/build_input_method.py', root / 'tools/build_input_method.py')
     write_info(root / 'native/ProxiMicInput/Info.plist')
     (root / 'native/ProxiMicInput/Sources').mkdir()
@@ -162,6 +164,8 @@ def test_ime_changes_increment_once(build_repo, monkeypatch, change):
 def test_rime_profile_and_dependencies_change_build_number(build_repo, monkeypatch):
     builder.build(build_repo)
     assert payload_info(build_repo)['CFBundleVersion'] == '2'
+    assert 'MythlinkRimeKeyboardSettings' not in payload_info(build_repo)
+    assert (build_repo / '.build/input-method/ProxiMicInput.app/Contents/Resources/mythlink.icns').is_file()
 
     monkeypatch.setenv('MYTHLINK_ENABLE_RIME', '1')
     with pytest.raises(RuntimeError, match='setup-rime-macos.sh'):
@@ -174,6 +178,7 @@ def test_rime_profile_and_dependencies_change_build_number(build_repo, monkeypat
         path.write_text('fixture')
     builder.build(build_repo)
     assert payload_info(build_repo)['CFBundleVersion'] == '3'
+    assert payload_info(build_repo)['MythlinkRimeKeyboardSettings'] is True
     builder.build(build_repo)
     assert payload_info(build_repo)['CFBundleVersion'] == '3'
 

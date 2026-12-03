@@ -15,6 +15,7 @@ def source_fingerprint(root: Path) -> str:
         "scripts/InputSourceSelection.swift",
         "tools/build_input_method.py",
         "packaging/macos-target.txt",
+        "packaging/icons/mythlink.icns",
         "src/proximic_ring/voice/ime/component_fingerprint.py",
     )]
     paths += sorted((root / "native/ProxiMicInput/Sources").glob("*.swift"))

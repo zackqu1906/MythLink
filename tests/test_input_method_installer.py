@@ -426,7 +426,7 @@ def development_installer(installer, tmp_path, monkeypatch):
     for name in ('native/ProxiMicInput/Info.plist', 'scripts/build-input-method.sh',
                  'scripts/InputMethodAdmin.swift', 'scripts/InputSourceSelection.swift',
                  'tools/build_input_method.py', 'src/proximic_ring/voice/ime/component_fingerprint.py',
-                 'packaging/macos-target.txt',
+                 'packaging/macos-target.txt', 'packaging/icons/mythlink.icns',
                  'native/ProxiMicInput/Sources/ActionPanel.swift',
                  'native/ProxiMicInput/Resources/VoiceHud/gesture-tap.svg'):
         path = root / name
@@ -506,6 +506,23 @@ def test_matching_versions_with_different_content_require_update(installer):
     assert value.version_status()['state'] == 'outdated'
     stamp(value.destination, MythlinkInputMethodFingerprint='new')
     assert value.version_status()['current']
+
+
+def test_only_installed_rime_keyboard_settings_open_the_native_helper(installer):
+    value, _, calls = installer
+    bundle(value.destination, module.BUNDLE_ID, 'voice-only')
+    with pytest.raises(RuntimeError, match='没有键盘设置'):
+        value.open_keyboard_settings()
+    assert not calls
+
+    stamp(value.destination, MythlinkRimeKeyboardSettings=True)
+    assert not value.keyboard_settings_available
+    dictionary = value.destination / 'Contents/Resources/Rime/default.yaml'
+    dictionary.parent.mkdir(parents=True)
+    dictionary.write_text('fixture')
+    assert value.keyboard_settings_available
+    value.open_keyboard_settings()
+    assert calls == [[str(value.helper), 'keyboard-settings']]
 
 
 def test_development_detection_never_rebuilds_frozen_payload(tmp_path, monkeypatch):

@@ -7,6 +7,27 @@ import AppKit
 let productID = "com.proximic.inputmethod.ProxiMicVoice"
 let installation = FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Library/Input Methods/ProxiMicInput.app")
+let systemInstallation = URL(fileURLWithPath: "/Library/Input Methods/ProxiMicInput.app", isDirectory: true)
+
+func openKeyboardSettings() async throws {
+    let installed = FileManager.default.fileExists(atPath: installation.path) ? installation : systemInstallation
+    let dictionary = installed.appendingPathComponent("Contents/Resources/Rime/default.yaml")
+    guard let bundle = Bundle(url: installed), bundle.bundleIdentifier == productID,
+          bundle.object(forInfoDictionaryKey: "MythlinkRimeKeyboardSettings") as? Bool == true,
+          FileManager.default.isReadableFile(atPath: dictionary.path)
+    else { throw SourceSelectionFailure("已安装的 Mythlink 输入法没有键盘设置，请更新输入法。") }
+
+    let config = NSWorkspace.OpenConfiguration()
+    config.arguments = ["--keyboard-settings"]
+    config.addsToRecentItems = false
+    config.promptsUserIfNeeded = false
+    config.allowsRunningApplicationSubstitution = false
+    let application = try await NSWorkspace.shared.openApplication(at: installed, configuration: config)
+    DistributedNotificationCenter.default().postNotificationName(
+        Notification.Name("com.proximic.inputmethod.ProxiMicVoice.showKeyboardPreferences"),
+        object: String(application.processIdentifier), userInfo: nil, deliverImmediately: true
+    )
+}
 
 func property(_ source: TISInputSource, _ key: CFString) -> AnyObject? {
     guard let pointer = TISGetInputSourceProperty(source, key) else { return nil }
@@ -103,7 +124,7 @@ func fail(_ message: String, code: Int32 = 1) -> Never {
 
 @main
 struct InputMethodAdmin {
-    static func main() throws {
+    static func main() async throws {
         let command = CommandLine.arguments.dropFirst().first ?? "status"
         var extra: [String: Any] = [:]
         var tisCalls: [[String: Any]] = []
@@ -116,6 +137,10 @@ struct InputMethodAdmin {
         let voiceIDs: Set<String> = [productID, productID + ".dictation"]
         switch command {
         case "status": break
+        case "keyboard-settings":
+            do { try await openKeyboardSettings() }
+            catch { fail(error.localizedDescription) }
+            return
         case "prepare-update":
             do {
                 if let handoff = try prepareUpdateSource(voiceIDs: voiceIDs,
@@ -246,7 +271,7 @@ struct InputMethodAdmin {
                 }
             }
         default:
-            fail("用法：InputMethodAdmin [status|register|enable|disable|prepare-update|restore-after-update 交接信息|select [前台进程 ID]|restore-source PID bundle 原输入源 预期输入源]")
+            fail("用法：InputMethodAdmin [status|register|enable|disable|keyboard-settings|prepare-update|restore-after-update 交接信息|select [前台进程 ID]|restore-source PID bundle 原输入源 预期输入源]")
         }
         if command == "enable" || command == "register" { extra["tis_calls"] = tisCalls }
         let json = try JSONSerialization.data(withJSONObject: snapshot().merging(extra) { _, new in new }, options: [.prettyPrinted, .sortedKeys])

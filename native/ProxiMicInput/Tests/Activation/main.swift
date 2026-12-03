@@ -195,22 +195,48 @@ func runRimeSmoke(sharedData: URL, userData: URL) {
 
     let nihao = [("n", 45), ("i", 34), ("h", 4), ("a", 0), ("o", 31)]
     selectMode(0)
+    func candidatePanel() -> NSPanel? {
+        app.windows.first { $0 is NSPanel && $0.isVisible } as? NSPanel
+    }
+    func candidateRows(_ panel: NSPanel?) -> NSStackView? {
+        panel?.contentView?.subviews.compactMap { $0 as? NSStackView }.first
+    }
+    let savedLayout = RimeKeyboardPreferences.layout
+    let savedFontSize = RimeKeyboardPreferences.fontSize
+    let savedToggle = RimeKeyboardPreferences.englishToggleEnabled
+    defer {
+        RimeKeyboardPreferences.layout = savedLayout
+        RimeKeyboardPreferences.fontSize = savedFontSize
+        RimeKeyboardPreferences.englishToggleEnabled = savedToggle
+    }
     if let frame = NSScreen.main?.visibleFrame {
         client.testCaret = NSRect(x: frame.midX, y: frame.midY, width: 1, height: 18)
+        RimeKeyboardPreferences.layout = .vertical
+        RimeKeyboardPreferences.fontSize = 13
+        type(Array(nihao.prefix(2)))
+        check(candidateRows(candidatePanel())?.orientation == .vertical, "candidate panel ignored vertical layout")
+        RimeKeyboardPreferences.layout = .horizontal
+        RimeKeyboardPreferences.fontSize = 18
+        type(Array(nihao.dropFirst(2)))
+    } else {
+        type(nihao)
     }
-    type(nihao)
     check(isValidRange(client.marked) && !controller.permitsContextKey, "pinyin did not own native preedit")
     if client.testCaret == .zero {
         check(key(" ", 49), "pinyin did not consume space")
     } else {
-        let panel = app.windows.first { $0 is NSPanel && $0.isVisible }
-        let rows = panel?.contentView?.subviews.compactMap { $0 as? NSStackView }.first
+        let panel = candidatePanel()
+        let rows = candidateRows(panel)
         let first = rows?.arrangedSubviews.first as? NSButton
+        check(rows?.orientation == .horizontal, "candidate panel ignored horizontal layout")
         check(first?.title.hasSuffix("你好") == true, "pinyin candidate panel did not show its first candidate")
+        let title = first?.attributedTitle
+        let font = title.flatMap { $0.attribute(.font, at: $0.length - 1, effectiveRange: nil) as? NSFont }
+        check(font?.pointSize == 18, "candidate panel ignored the font size")
         first?.performClick(nil)
         check(panel?.isVisible == false, "candidate panel stayed visible after mouse selection")
         client.testCaret = .zero
-        print("PASS AppKit Rime candidate panel and mouse selection")
+        print("PASS AppKit Rime candidate layouts, font size and mouse selection")
     }
     check(client.text == "前你好后" && !isValidRange(client.marked), "pinyin commit misplaced text: \(client.text)")
 
@@ -225,6 +251,10 @@ func runRimeSmoke(sharedData: URL, userData: URL) {
     check(client.text == "前你好你你好后" && !isValidRange(client.marked), "double pinyin commit failed: \(client.text)")
 
     let toggle: NSEvent.ModifierFlags = [.control, .shift]
+    RimeKeyboardPreferences.englishToggleEnabled = false
+    check(!key(" ", 49, modifiers: toggle) && RimeKeyboardMode.current == .doublePinyin,
+          "disabled English shortcut changed the input mode")
+    RimeKeyboardPreferences.englishToggleEnabled = true
     check(key(" ", 49, modifiers: toggle), "Chinese-to-English shortcut was not consumed")
     let writes = client.writes
     check(!key("a", 0) && client.writes == writes, "English mode intercepted normal typing")

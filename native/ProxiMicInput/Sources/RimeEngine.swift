@@ -106,6 +106,11 @@ final class RimeSession {
         return true
     }
 
+    func setASCIIPunctuation(_ enabled: Bool) {
+        let value: Int32 = enabled ? 1 : 0
+        if api.get_option(id, "ascii_punct") != value { api.set_option(id, "ascii_punct", value) }
+    }
+
     func processKey(_ keycode: Int32, modifiers: Int32 = 0) -> RimeKeyResult {
         result(handled: api.process_key(id, keycode, modifiers) != 0)
     }
@@ -171,6 +176,7 @@ final class RimeSession {
     init?() { return nil }
 
     func selectSchema(_ schema: RimeSchema) -> Bool { false }
+    func setASCIIPunctuation(_ enabled: Bool) {}
     func processKey(_ keycode: Int32, modifiers: Int32 = 0) -> RimeKeyResult { .ignored }
     func selectCandidate(_ index: Int) -> RimeKeyResult { .ignored }
     func finish() -> RimeKeyResult { .ignored }

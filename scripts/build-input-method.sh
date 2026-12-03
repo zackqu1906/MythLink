@@ -39,6 +39,7 @@ if [[ -d "$TASK_ROOT/native/ProxiMicInput/Resources" ]]; then
   # A rebuild must remove retired artwork as well as copy new resources.
   rsync -a --delete "$TASK_ROOT/native/ProxiMicInput/Resources/" "$APP_BUNDLE/Contents/Resources/"
 fi
+cp "$TASK_ROOT/packaging/icons/mythlink.icns" "$APP_BUNDLE/Contents/Resources/"
 if [[ "${MYTHLINK_ENABLE_RIME:-0}" == 1 ]]; then
   ditto "$RIME_ROOT/shared" "$APP_BUNDLE/Contents/Resources/Rime"
 fi

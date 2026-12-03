@@ -102,6 +102,31 @@ class InputMethodInstaller:
         self._stage = ""
         self._started = 0.0
 
+    def _installed_path(self) -> Path:
+        if self.destination.exists() or self.destination.is_symlink():
+            return self.destination
+        return self.system_destination
+
+    @property
+    def keyboard_settings_available(self) -> bool:
+        if sys.platform != "darwin" or not self.helper.is_file():
+            return False
+        path = self._installed_path()
+        if path.is_symlink() or not (path / "Contents/Resources/Rime/default.yaml").is_file():
+            return False
+        try:
+            with (path / "Contents/Info.plist").open("rb") as stream:
+                info = plistlib.load(stream)
+            return (isinstance(info, dict) and info.get("CFBundleIdentifier") == BUNDLE_ID
+                    and info.get("MythlinkRimeKeyboardSettings") is True)
+        except (OSError, ValueError, ExpatError):
+            return False
+
+    def open_keyboard_settings(self) -> None:
+        if not self.keyboard_settings_available:
+            raise RuntimeError("已安装的 Mythlink 输入法没有键盘设置，请更新输入法。")
+        self._run([str(self.helper), "keyboard-settings"])
+
     def _development_root(self) -> Path | None:
         root = self.payload.parent.parent
         if (not getattr(sys, "frozen", False) and self.payload.name == "input-method"
@@ -128,9 +153,7 @@ class InputMethodInstaller:
 
     def version_status(self) -> dict:
         """Compare installed release/build numbers with this application's payload."""
-        installed_path = self.destination
-        if not installed_path.exists() and not installed_path.is_symlink():
-            installed_path = self.system_destination
+        installed_path = self._installed_path()
         installed = _bundle_version(installed_path)
         bundled = _bundle_version(self.source)
         label = lambda value: f"{value[0]} ({value[1]})" if value else "无法读取"

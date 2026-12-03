@@ -10,14 +10,17 @@ enum RimeKeyboardMode: String, CaseIterable {
         get { Self(rawValue: UserDefaults.standard.string(forKey: modeKey) ?? "") ?? .pinyin }
         set {
             UserDefaults.standard.set(newValue.rawValue, forKey: modeKey)
-            if newValue != .english { UserDefaults.standard.set(newValue.rawValue, forKey: chineseKey) }
+            if newValue != .english { lastChinese = newValue }
         }
     }
 
     static var lastChinese: Self {
-        guard let saved = Self(rawValue: UserDefaults.standard.string(forKey: chineseKey) ?? ""),
-              saved != .english else { return .pinyin }
-        return saved
+        get {
+            guard let saved = Self(rawValue: UserDefaults.standard.string(forKey: chineseKey) ?? ""),
+                  saved != .english else { return .pinyin }
+            return saved
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: chineseKey) }
     }
 
     var title: String {
@@ -62,23 +65,30 @@ enum RimeKeyboardEvent {
     }
 }
 
-private final class RimeCandidateWindow: NSPanel {
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
+private final class RimeCandidateCell: NSButtonCell {
+    static let horizontalPadding: CGFloat = 10
+
+    override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
+        super.drawInterior(withFrame: cellFrame.insetBy(dx: Self.horizontalPadding, dy: 0), in: controlView)
+    }
 }
 
 final class RimeCandidatePanel: NSObject {
-    private let window = RimeCandidateWindow(contentRect: .zero,
+    private let window = InputPaletteWindow(contentRect: .zero,
         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
     var choose: ((Int) -> Void)?
 
     override init() {
         super.init()
+        window.isFloatingPanel = true
+        window.becomesKeyOnlyIfNeeded = true
+        window.hidesOnDeactivate = false
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = true
         window.isReleasedWhenClosed = false
-        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        window.animationBehavior = .none
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
     }
 
     func update(_ composition: RimeComposition, caret: NSRect?, clientLevel: Int32) {
@@ -86,33 +96,65 @@ final class RimeCandidatePanel: NSObject {
             $0.frame.intersects(caret) || $0.frame.contains(caret.origin)
         }) else { hide(); return }
 
+        let horizontal = RimeKeyboardPreferences.layout == .horizontal
+        let fontSize = RimeKeyboardPreferences.fontSize
+        let candidateFont = NSFont.systemFont(ofSize: fontSize, weight: .medium)
+        let keyFont = NSFont.monospacedDigitSystemFont(ofSize: max(10, fontSize - 4), weight: .medium)
         let rows = NSStackView()
-        rows.orientation = .vertical
-        rows.alignment = .leading
-        rows.spacing = 2
-        rows.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
-        for (index, candidate) in composition.candidates.enumerated() {
+        rows.orientation = horizontal ? .horizontal : .vertical
+        rows.alignment = horizontal ? .centerY : .leading
+        rows.spacing = horizontal ? 4 : 2
+        let inset: CGFloat = 4
+        rows.edgeInsets = NSEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
+        let buttons = composition.candidates.enumerated().map { index, candidate in
             let label = composition.candidateLabels.indices.contains(index)
                 ? composition.candidateLabels[index] : String(index + 1)
-            let button = NSButton(title: "\(label)  \(candidate)", target: self, action: #selector(selectCandidate(_:)))
+            let highlighted = index == composition.highlightedIndex
+            let title = NSMutableAttributedString()
+            if !label.isEmpty {
+                title.append(NSAttributedString(string: label + "  ", attributes: [
+                    .font: keyFont, .foregroundColor: highlighted ? NSColor.white.withAlphaComponent(0.88) : NSColor.secondaryLabelColor
+                ]))
+            }
+            let candidateAttributes: [NSAttributedString.Key: Any] = [
+                .font: candidateFont, .foregroundColor: highlighted ? NSColor.white : NSColor.labelColor
+            ]
+            title.append(NSAttributedString(string: candidate, attributes: candidateAttributes))
+            let button = NSButton()
+            button.cell = RimeCandidateCell(textCell: "")
+            button.target = self
+            button.action = #selector(selectCandidate(_:))
             button.tag = index
             button.alignment = .left
             button.bezelStyle = .inline
             button.isBordered = false
-            let highlighted = index == composition.highlightedIndex
-            button.font = .systemFont(ofSize: 15, weight: highlighted ? .semibold : .regular)
-            button.contentTintColor = highlighted ? .controlAccentColor : .labelColor
             button.lineBreakMode = .byTruncatingTail
-            button.widthAnchor.constraint(lessThanOrEqualToConstant: screen.visibleFrame.width - 16).isActive = true
-            rows.addArrangedSubview(button)
+            button.attributedTitle = title
+            if highlighted {
+                button.wantsLayer = true
+                button.layer?.cornerRadius = InputPaletteStyle.cornerRadius - 4
+                button.layer?.backgroundColor = InputPaletteStyle.selection.cgColor
+            }
+            return button
         }
 
-        let surface = NSVisualEffectView()
-        surface.material = .popover
-        surface.state = .active
-        surface.wantsLayer = true
-        surface.layer?.cornerRadius = 9
-        surface.layer?.masksToBounds = true
+        let bounds = screen.visibleFrame
+        let widths = buttons.map { ceil($0.attributedTitle.size().width) + 2 * RimeCandidateCell.horizontalPadding }
+        let totalWidth = widths.reduce(0, +)
+        let gaps = horizontal ? rows.spacing * CGFloat(buttons.count - 1) : 0
+        let availableWidth = max(1, bounds.width - 2 * inset - gaps)
+        let sharedWidth = min(availableWidth, widths.max() ?? 0)
+        let widthScale = min(1, availableWidth / totalWidth)
+        for (button, width) in zip(buttons, widths) {
+            button.translatesAutoresizingMaskIntoConstraints = false
+            rows.addArrangedSubview(button)
+            NSLayoutConstraint.activate([
+                button.widthAnchor.constraint(equalToConstant: horizontal ? floor(width * widthScale) : sharedWidth),
+                button.heightAnchor.constraint(equalToConstant: max(InputPaletteStyle.rowHeight, ceil(fontSize) + 12))
+            ])
+        }
+
+        let surface = InputPaletteSurface()
         rows.translatesAutoresizingMaskIntoConstraints = false
         surface.addSubview(rows)
         NSLayoutConstraint.activate([
@@ -123,12 +165,11 @@ final class RimeCandidatePanel: NSObject {
         ])
         window.contentView = surface
         let size = rows.fittingSize
-        let bounds = screen.visibleFrame
-        let below = caret.minY - size.height - 5
-        let y = below >= bounds.minY ? below : caret.maxY + 5
+        let below = caret.minY - size.height - InputPaletteStyle.caretGap
+        let y = below >= bounds.minY ? below : caret.maxY + InputPaletteStyle.caretGap
         let x = max(bounds.minX, min(caret.minX, bounds.maxX - size.width))
         window.level = NSWindow.Level(rawValue: max(NSWindow.Level.floating.rawValue, Int(clientLevel) + 1))
-        window.setFrame(NSRect(x: x, y: min(y, bounds.maxY - size.height),
+        window.setFrame(NSRect(x: x, y: max(bounds.minY, min(y, bounds.maxY - size.height)),
                                width: size.width, height: size.height), display: true)
         window.orderFrontRegardless()
     }
