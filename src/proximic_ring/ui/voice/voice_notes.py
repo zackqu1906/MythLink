@@ -6,12 +6,19 @@ import json
 from pathlib import Path
 import queue
 import threading
+from time import monotonic
 import wave
 
 from PySide6.QtCore import QObject, Property, Qt, Signal, Slot
 
 from ...asr.factory import asr_backend_kind, create_asr_backend, create_streaming_asr_backend
 from ...audio.pcm import decode_pcm16le
+from ...audio.ring import RECORDING_SYNC_MESSAGE
+from ...text_processing.voice_note_format import resolve_voice_note_due_at
+
+
+_TRANSCRIPTION_RETRY_DELAYS = (1.0, 3.0)
+_MEMO_SAVE_ERROR = "待办状态保存失败，请重试"
 
 
 class VoiceNotesController(QObject):
@@ -22,11 +29,11 @@ class VoiceNotesController(QObject):
     _imported = Signal(str)
     _progressed = Signal(str, bool)
 
-    def __init__(self, root: Path, settings, summarize, parent=None, *, play_audio=None):
+    def __init__(self, root: Path, settings, format_note, parent=None, *, play_audio=None):
         super().__init__(parent)
         self._root = root.resolve()
         self._settings = settings
-        self._summarize = summarize
+        self._format_note = format_note
         self._play_audio = play_audio
         self._lock = threading.Lock()
         self._notes = {}
@@ -36,6 +43,7 @@ class VoiceNotesController(QObject):
         self._closed = threading.Event()
         self._worker = None
         self._sync_status = ""
+        self._memo_save_failed = False
         self._playing_id = ""
         self._playback_error_id = ""
         self._playback_error = ""
@@ -94,6 +102,8 @@ class VoiceNotesController(QObject):
                         "uptime_ms": item.start_uptime_ms, "duration_ms": item.duration_ms,
                         "catalogue_head": catalogue_head or previous["catalogue_head"],
                     }
+                    if updated["recorded_ms"] != previous["recorded_ms"]:
+                        self._refresh_memo_dates(updated)
                     self._save_note(updated)
                     if not self._closed.is_set():
                         self._progressed.emit(note_id, False)
@@ -121,6 +131,32 @@ class VoiceNotesController(QObject):
         temporary.replace(path)
         self._remember(note)
 
+    @staticmethod
+    def _recorded_at(recorded_ms):
+        if recorded_ms > 0:
+            try:
+                return datetime.fromtimestamp(recorded_ms / 1000).astimezone()
+            except (OSError, ValueError, OverflowError):
+                pass
+        return None
+
+    def _refresh_memo_dates(self, note):
+        if "memo_items" not in note:
+            return
+        recorded_at = self._recorded_at(note["recorded_ms"])
+        note["memo_items"] = [
+            {**item, "due_at": resolve_voice_note_due_at(
+                note["transcript"], item["date_text"], item["time_text"], recorded_at,
+            )} if item.get("date_text") and item.get("time_text") else item
+            for item in note["memo_items"]
+        ]
+
+    @staticmethod
+    def _memo_item_id(item):
+        # Use the original time cues so that a timestamp arriving later leaves the ID intact.
+        identity = [item["kind"], item["text"], item.get("date_text"), item.get("time_text")]
+        return sha256(json.dumps(identity, ensure_ascii=False).encode()).hexdigest()
+
     @Property("QVariantList", notify=changed)
     def entries(self):
         with self._lock:
@@ -138,31 +174,67 @@ class VoiceNotesController(QObject):
         rows = []
         for _, _, note in sorted(ranked, key=lambda item: item[:2], reverse=True):
             note_id = note["id"]
-            recorded_at = ""
-            if note["recorded_ms"] > 0:
-                try:
-                    recorded_at = datetime.fromtimestamp(note["recorded_ms"] / 1000).strftime("%Y-%m-%d %H:%M:%S")
-                except (OSError, ValueError, OverflowError):
-                    pass
+            recorded_at = self._recorded_at(note["recorded_ms"])
             seconds = round(note["duration_ms"] / 1000)
+            queued = note_id in self._queued
+            waiting = not note["complete"] and not note["error"]
             status = ""
-            if note_id in self._queued:
-                status = "正在生成摘要…" if note["transcript"] else "正在转写…"
+            if queued:
+                status = "正在整理备忘录…" if note["transcript"] else "正在转写…"
             elif note["complete"] and not note["transcript"]:
                 status = "未识别到文字"
-            elif not note["complete"] and not note["error"]:
+            elif waiting:
                 status = "等待处理"
             rows.append({
                 "id": note_id,
-                "recordedAt": recorded_at or f"录音 #{note['recording_id'] + 1}",
+                "recordedAt": (recorded_at.strftime("%Y-%m-%d %H:%M:%S") if recorded_at
+                               else f"录音 #{note['recording_id'] + 1}"),
+                "recordedDate": recorded_at.date().isoformat() if recorded_at else "",
                 "duration": f"{seconds // 60}:{seconds % 60:02d}",
                 "audioAvailable": self._audio_path(note_id).is_file(),
-                "summary": note["summary"],
                 "transcript": note["transcript"],
+                "memoItems": [{
+                    "id": self._memo_item_id(item),
+                    "kind": item["kind"],
+                    "text": item["text"],
+                    "dueAt": item.get("due_at") or "",
+                    "completed": bool(item.get("completed")),
+                } for item in note.get("memo_items", [])],
+                "processing": queued or waiting,
                 "status": status,
-                "error": "" if note_id in self._queued else note["error"],
+                "error": "" if queued else note["error"],
             })
         return rows
+
+    @Slot(str, str, bool)
+    def setMemoCompleted(self, note_id, item_id, completed):
+        try:
+            with self._lock:
+                note = self._notes.get(note_id)
+                if not note:
+                    return
+                items = note.get("memo_items", [])
+                for index, item in enumerate(items):
+                    if item["kind"] == "todo" and self._memo_item_id(item) == item_id:
+                        if bool(item.get("completed")) == completed:
+                            return
+                        updated = list(items)
+                        updated[index] = {**item, "completed": completed}
+                        self._save_note({**note, "memo_items": updated})
+                        break
+                else:
+                    return
+        except OSError as exc:
+            print(f"[voice-notes] 待办状态保存失败：{type(exc).__name__}")
+            self._set_memo_save_failed(True)
+        else:
+            self._set_memo_save_failed(False)
+        self.changed.emit()
+
+    def _set_memo_save_failed(self, failed):
+        if self._memo_save_failed != failed:
+            self._memo_save_failed = failed
+            self.syncStatusChanged.emit()
 
     def _audio_path(self, note_id):
         return self._root / note_id / "recording.wav"
@@ -221,11 +293,15 @@ class VoiceNotesController(QObject):
 
     @Property(str, notify=syncStatusChanged)
     def statusMessage(self):
-        return self._sync_status
+        return _MEMO_SAVE_ERROR if self._memo_save_failed else self._sync_status
 
     @Property(bool, notify=syncStatusChanged)
     def statusWarning(self):
-        return bool(self._sync_status and "失败" in self._sync_status)
+        return self._memo_save_failed or "失败" in self._sync_status
+
+    @Property(bool, notify=syncStatusChanged)
+    def syncing(self):
+        return self._sync_status == RECORDING_SYNC_MESSAGE
 
     @Slot(str)
     def set_sync_status(self, status):
@@ -242,7 +318,9 @@ class VoiceNotesController(QObject):
     def resume(self):
         with self._lock:
             pending = [note_id for note_id, note in self._notes.items()
-                       if not note["complete"] and not note["error"]]
+                       if (not note["complete"] and not note["error"])
+                       or (note["transcript"] and "memo_items" not in note
+                           and (not note["error"] or note["error"].startswith("摘要生成失败")))]
         for note_id in pending:
             self._queue_note(note_id)
 
@@ -251,6 +329,13 @@ class VoiceNotesController(QObject):
         with self._lock:
             failed = [note_id for note_id, note in self._notes.items() if note["error"]]
         for note_id in failed:
+            self._queue_note(note_id)
+
+    @Slot(str)
+    def retryRecording(self, note_id):
+        with self._lock:
+            failed = note_id in self._notes and bool(self._notes[note_id]["error"])
+        if failed:
             self._queue_note(note_id)
 
     @Slot(str)
@@ -303,7 +388,7 @@ class VoiceNotesController(QObject):
                     return
                 self._progressed.emit(note_id, False)
                 error = "转写失败，请检查语音识别设置后重试"
-                note["transcript"] = self._transcribe(audio_path, backend_name, asr_settings)
+                note["transcript"] = self._transcribe_with_retry(audio_path, backend_name, asr_settings)
             except Exception as exc:
                 note["error"] = error
                 print(f"[voice-notes] {error}：{type(exc).__name__}")
@@ -313,17 +398,34 @@ class VoiceNotesController(QObject):
                 self._save_note(note)
             self._progressed.emit(note_id, False)
 
-        if note["transcript"] and not self._closed.is_set():
+        memo_items = None
+        if note["transcript"] and "memo_items" not in note and not self._closed.is_set():
+            with self._lock:
+                recorded_ms = self._notes[note_id]["recorded_ms"]
             try:
-                note["summary"] = self._summarize(note["transcript"], llm_settings)
+                memo_items = self._format_note(note["transcript"], llm_settings, self._recorded_at(recorded_ms))
             except Exception as exc:
-                note["error"] = "摘要生成失败，请检查文本模型设置后重试"
-                print(f"[voice-notes] 摘要生成失败：{type(exc).__name__}")
+                note["error"] = "备忘录整理失败，请检查文本模型设置后重试"
+                print(f"[voice-notes] 备忘录整理失败：{type(exc).__name__}")
         if self._closed.is_set():
             return
-        note["complete"] = not note["error"]
         with self._lock:
-            self._save_note(note)
+            updated = {**self._notes[note_id], "error": note["error"], "complete": not note["error"]}
+            if memo_items is not None:
+                updated["memo_items"] = memo_items
+                if updated["recorded_ms"] != recorded_ms:
+                    self._refresh_memo_dates(updated)
+            self._save_note(updated)
+
+    def _transcribe_with_retry(self, path, name, settings):
+        for delay in _TRANSCRIPTION_RETRY_DELAYS:
+            try:
+                return self._transcribe(path, name, settings)
+            except Exception as exc:
+                print(f"[voice-notes] 转写重试：{type(exc).__name__}")
+                if self._closed.wait(delay):
+                    return ""
+        return self._transcribe(path, name, settings)
 
     def _export_audio(self, note):
         from ring_python_sdk.audio.recording import iter_mic_recording_pcm
@@ -342,34 +444,62 @@ class VoiceNotesController(QObject):
         return target
 
     def _transcribe(self, path, name, settings):
-        streaming = asr_backend_kind(name) == "streaming"
-        create = create_streaming_asr_backend if streaming else create_asr_backend
-        with wave.open(str(path), "rb") as wav:
-            if not wav.getnframes() or self._closed.is_set():
-                return ""
-            backend = create(name, settings)
-            try:
-                set_cancel_event = getattr(backend, "set_cancel_event", None)
-                if callable(set_cancel_event):
-                    set_cancel_event(self._closed)
-                results = []
-                # Keep each recognition session bounded for the real-time backends.
-                while not self._closed.is_set() and (pcm := wav.readframes(30 * 16000)):
-                    part = decode_pcm16le(pcm)
-                    if streaming:
-                        backend.start()
-                        if name != "funasr_nano":
-                            for offset in range(0, part.size, 3200):
-                                if self._closed.is_set():
-                                    return ""
-                                backend.feed(part[offset:offset + 3200])
-                        text = backend.finish(part)
-                    else:
-                        text = backend.transcribe(part)
-                    if text and text.strip():
-                        results.append(text.strip())
-                return "\n".join(results)
-            finally:
-                cleanup = getattr(backend, "abort", None) or getattr(backend, "close", None)
-                if callable(cleanup):
-                    cleanup()
+        stage = "initialize"
+        started = monotonic()
+        try:
+            streaming = asr_backend_kind(name) == "streaming"
+            create = create_streaming_asr_backend if streaming else create_asr_backend
+            with wave.open(str(path), "rb") as wav:
+                if not wav.getnframes() or self._closed.is_set():
+                    return ""
+                backend = create(name, settings)
+                try:
+                    set_cancel_event = getattr(backend, "set_cancel_event", None)
+                    if callable(set_cancel_event):
+                        set_cancel_event(self._closed)
+                    results = []
+                    pace = name == "volcengine"
+                    # Keep each recognition session bounded for the real-time backends.
+                    while not self._closed.is_set() and (pcm := wav.readframes(30 * 16000)):
+                        part = decode_pcm16le(pcm)
+                        if streaming:
+                            stage = "start"
+                            backend.start()
+                            if name != "funasr_nano":
+                                stage = "feed"
+                                for offset in range(0, part.size, 3200):
+                                    if self._closed.is_set():
+                                        return ""
+                                    packet = part[offset:offset + 3200]
+                                    if pace:
+                                        # Seed ASR expects packet duration and send interval to match.
+                                        deadline = monotonic() + packet.size / 16000
+                                    backend.feed(packet)
+                                    if pace and self._closed.wait(max(0.0, deadline - monotonic())):
+                                        return ""
+                            stage = "finish"
+                            text = backend.finish(part)
+                        else:
+                            stage = "transcribe"
+                            text = backend.transcribe(part)
+                        if text and text.strip():
+                            results.append(text.strip())
+                    return "\n".join(results)
+                finally:
+                    cleanup = getattr(backend, "abort", None) or getattr(backend, "close", None)
+                    if callable(cleanup):
+                        cleanup()
+        except Exception as exc:
+            reason = type(exc).__name__
+            if isinstance(exc, TimeoutError) or reason == "WebSocketTimeoutException" or (
+                name == "volcengine" and str(exc) in {
+                    "Volcengine ASR connection timed out",
+                    "Volcengine ASR did not return a final response before timeout",
+                }
+            ):
+                reason = "timeout"
+            status = getattr(exc, "status_code", None)
+            if isinstance(status, int) and 100 <= status <= 599:
+                reason = f"HTTP-{status}"
+            print(f"[voice-notes] ASR backend={name} stage={stage} reason={reason} elapsed_s={monotonic() - started:.1f}")
+            raise

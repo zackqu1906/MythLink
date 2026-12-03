@@ -50,6 +50,7 @@ _BATTERY_REFRESH_INTERVAL_S = 60.0
 _RECORDING_POLL_S = 20.0
 _RECORDING_PAGE_BYTES = 2048
 _RECORDING_PAGE_TIMEOUT_S = 2.0
+RECORDING_SYNC_MESSAGE = "正在同步戒指录音…"
 
 
 def _connection_backend() -> str:
@@ -771,7 +772,7 @@ class RingAudioSource(AudioSource):
                     latest = await session.mic_recording_list(timeout_s=1.0)
                     if latest is not None and latest != completed:
                         if self.recording_known is None or not self.recording_known(address, latest):
-                            publish("正在同步戒指录音…")
+                            publish(RECORDING_SYNC_MESSAGE)
                             await self._sync_recordings(session, address, latest, completed)
                         completed = latest
                     publish("")

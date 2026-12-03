@@ -9,6 +9,7 @@ AbstractButton {
     property bool childRoute: false
     property bool disclosure: false
     property bool expanded: true
+    property bool busy: false
     implicitWidth: 180; implicitHeight: 44
     hoverEnabled: enabled
     opacity: enabled ? 1 : 0.4
@@ -30,7 +31,24 @@ AbstractButton {
             color: control.checked ? theme.primary : theme.text
             elide: Text.ElideRight
         }
-        FigmaIcon { visible: control.disclosure; symbol: "chevron-down"; rotation: control.expanded ? 0 : -90; Layout.preferredWidth: 16; Layout.preferredHeight: 16 }
+        Row {
+            visible: control.disclosure || control.busy
+            Layout.alignment: Qt.AlignVCenter
+            spacing: 4
+            BusyIndicator {
+                objectName: control.objectName + "BusyIndicator"
+                visible: control.busy
+                running: visible
+                width: 14; height: 14; padding: 0
+                anchors.verticalCenter: parent.verticalCenter
+                Accessible.ignored: true
+            }
+            FigmaIcon {
+                visible: control.disclosure
+                symbol: "chevron-down"; rotation: control.expanded ? 0 : -90
+                width: 16; height: 16
+            }
+        }
     }
     leftPadding: 12; rightPadding: 12
 }

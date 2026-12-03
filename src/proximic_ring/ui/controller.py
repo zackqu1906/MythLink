@@ -851,7 +851,7 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
         text_processor = OpenAICompatibleTextProcessor()
         self._voice_notes = VoiceNotesController(
             app_data_root() / "data" / "voice-notes", self._voice_note_configuration,
-            text_processor.summarize_voice_note, self, play_audio=self._play_voice_file,
+            text_processor.format_voice_note, self, play_audio=self._play_voice_file,
         )
         self.playingVoiceChanged.connect(
             lambda: self._voice_notes.set_playing_path(self._playing_voice_path)
@@ -4001,6 +4001,7 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
         self._reset_battery_state()
 
         self._disconnect_event = threading.Event()
+        self._voice_notes.set_sync_status("")
         self._connection_cancel_requested = False
         self._connection_outcome = "disconnected"
         self._connection_error = ""
@@ -5607,6 +5608,7 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
     def _apply_runtime_disconnected(self, connection=None) -> None:
         if (connection is not None and connection is not self._disconnect_event) or not self._runtime_active:
             return
+        self._voice_notes.set_sync_status("")
         was_recognizing = self._recognition_enabled
         self._stop_device_interaction()
         if self._connection_cancel_requested:

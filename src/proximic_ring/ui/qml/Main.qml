@@ -88,8 +88,9 @@ ApplicationWindow {
     property int currentPage: 0
     // Keep association features implemented, but hide their UI surfaces.
     readonly property bool associationUiVisible: false
-    readonly property var pageTitles: ["我的 Ring", "听写与编辑", "手势控制", "平面触控", "历史记录", "自动锁屏", "语音随记"]
-    property bool voiceNavigationExpanded: true
+    readonly property var pageTitles: ["我的 Ring", "听写与编辑", "手势控制", "平面触控", "历史记录", "自动锁屏", "录音", "待办", "备忘"]
+    property string expandedVoiceNavigation: "input"
+    readonly property bool voiceNotesPageActive: currentPage >= 6 && currentPage <= 8
     readonly property int sidebarWidth: 220
     // ApplicationWindow keeps content below the native traffic lights via its
     // safe-area padding; the two background surfaces extend behind them.
@@ -102,7 +103,7 @@ ApplicationWindow {
         }
     }
     function showVoice(history) {
-        voiceNavigationExpanded = true
+        expandedVoiceNavigation = "input"
         currentPage = history ? 4 : 1
         Qt.callLater(function() { mainPageScroll.contentItem.contentY = 0 })
     }
@@ -646,6 +647,7 @@ ApplicationWindow {
         width: root.sidebarWidth
         anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.left: parent.left
         readonly property bool compact: height < 575
+        readonly property bool compactNotes: compact && root.expandedVoiceNavigation === "notes"
         color: uiTheme.sidebar
         ColumnLayout {
             anchors.fill: parent; anchors.leftMargin: 20; anchors.rightMargin: 20
@@ -654,35 +656,90 @@ ApplicationWindow {
             spacing: sidebar.compact ? 4 : 8
             Image {
                 objectName: "mythlinkLogo"
-                Layout.topMargin: 8; Layout.bottomMargin: 16
+                Layout.topMargin: sidebar.compactNotes ? 2 : 8
+                Layout.bottomMargin: sidebar.compactNotes ? 8 : 16
                 Layout.preferredWidth: 168; Layout.preferredHeight: 32.6123
                 source: "../assets/figma/redesign-383-9247-brand.svg"
                 Accessible.name: "Mythlink"
             }
-            FigmaNavItem { objectName: "mainNav0"; Layout.fillWidth: true; text: "首页"; symbol: "home"; checked: root.currentPage === 0; onClicked: root.currentPage = 0 }
-            FigmaNavItem { objectName: "mainNav2"; Layout.fillWidth: true; text: "手势控制"; symbol: "gesture"; checked: root.currentPage === 2; onClicked: root.currentPage = 2 }
-            FigmaNavItem { objectName: "voiceNavigationGroup"; Layout.fillWidth: true; text: "语音输入"; symbol: "mic"; disclosure: true; expanded: root.voiceNavigationExpanded; onClicked: root.voiceNavigationExpanded = !root.voiceNavigationExpanded }
-            Item {
-                visible: root.voiceNavigationExpanded
-                Layout.fillWidth: true; Layout.preferredHeight: 92
+            Flickable {
+                id: navigationScroll
+                Layout.fillWidth: true; Layout.fillHeight: true
+                contentWidth: width; contentHeight: routes.implicitHeight
+                clip: true; boundsBehavior: Flickable.StopAtBounds
+                flickableDirection: Flickable.VerticalFlick
+                interactive: contentHeight > height
+                ScrollBar.vertical: PreferenceScrollBar { }
                 Column {
-                    anchors.fill: parent; spacing: 4
-                    FigmaNavItem { objectName: "mainNav1"; width: parent.width; text: "听写与编辑"; childRoute: true; checked: root.currentPage === 1; onClicked: root.showVoice(false) }
-                    FigmaNavItem { objectName: "mainNav4"; width: parent.width; text: "历史记录"; childRoute: true; checked: root.currentPage === 4; onClicked: root.showVoice(true) }
+                    id: routes
+                    width: navigationScroll.width
+                    spacing: sidebar.compact ? 4 : 8
+                    FigmaNavItem { objectName: "mainNav0"; width: routes.width; text: "首页"; symbol: "home"; checked: root.currentPage === 0; onClicked: root.currentPage = 0 }
+                    FigmaNavItem { objectName: "mainNav2"; width: routes.width; text: "手势控制"; symbol: "gesture"; checked: root.currentPage === 2; onClicked: root.currentPage = 2 }
+                    FigmaNavItem {
+                        objectName: "voiceNavigationGroup"
+                        width: routes.width; text: "语音输入"; symbol: "mic"
+                        disclosure: true; expanded: root.expandedVoiceNavigation === "input"
+                        onClicked: root.expandedVoiceNavigation = expanded ? "" : "input"
+                    }
+                    Item {
+                        visible: root.expandedVoiceNavigation === "input"
+                        width: routes.width; height: 92
+                        Column {
+                            anchors.fill: parent; spacing: 4
+                            FigmaNavItem { objectName: "mainNav1"; width: parent.width; text: "听写与编辑"; childRoute: true; checked: root.currentPage === 1; onClicked: root.showVoice(false) }
+                            FigmaNavItem { objectName: "mainNav4"; width: parent.width; text: "历史记录"; childRoute: true; checked: root.currentPage === 4; onClicked: root.showVoice(true) }
+                        }
+                        Image { source: "../assets/figma/redesign-383-9247-tree-ends-at-last-voice-child.svg" }
+                    }
+                    FigmaNavItem {
+                        objectName: "mainNav6"
+                        width: routes.width; text: "语音随记"
+                        iconAsset: "../assets/figma/icon-book.svg"
+                        disclosure: true; expanded: root.expandedVoiceNavigation === "notes"
+                        busy: !!(voiceNotesPage.notes && voiceNotesPage.notes.syncing)
+                        Accessible.description: busy ? "正在同步戒指录音" : ""
+                        checked: root.voiceNotesPageActive && !expanded
+                        onClicked: {
+                            if (expanded && root.voiceNotesPageActive) {
+                                root.expandedVoiceNavigation = ""
+                            } else {
+                                root.expandedVoiceNavigation = "notes"
+                                root.currentPage = 7
+                            }
+                        }
+                    }
+                    Item {
+                        id: noteRoutes
+                        readonly property int rowHeight: sidebar.compact ? 36 : 44
+                        visible: root.expandedVoiceNavigation === "notes"
+                        width: routes.width; height: noteLinks.implicitHeight
+                        Column {
+                            id: noteLinks
+                            width: parent.width; spacing: 4
+                            Repeater {
+                                model: [
+                                    { name: "voiceNotesNavTodo", page: 7 },
+                                    { name: "voiceNotesNavMemo", page: 8 },
+                                    { name: "voiceNotesNavRecordings", page: 6 }
+                                ]
+                                FigmaNavItem {
+                                    required property var modelData
+                                    objectName: modelData.name
+                                    width: parent.width; height: noteRoutes.rowHeight
+                                    text: root.pageTitles[modelData.page]; childRoute: true
+                                    checked: root.currentPage === modelData.page
+                                    onClicked: root.currentPage = modelData.page
+                                    Rectangle { x: 22; anchors.verticalCenter: parent.verticalCenter; width: 12; height: 1; color: "#A7AFBF" }
+                                }
+                            }
+                        }
+                        Rectangle { x: 22; y: 4; width: 1; height: parent.height - noteRoutes.rowHeight / 2 - y; color: "#A7AFBF" }
+                    }
+                    FigmaNavItem { objectName: "mainNav3"; width: routes.width; text: "平面触控"; symbol: "pointer"; checked: root.currentPage === 3; onClicked: root.currentPage = 3 }
+                    FigmaNavItem { objectName: "mainNav5"; width: routes.width; text: "自动锁屏"; symbol: "lock"; checked: root.currentPage === 5; onClicked: root.currentPage = 5 }
                 }
-                Image { x: 0; y: 0; source: "../assets/figma/redesign-383-9247-tree-ends-at-last-voice-child.svg" }
             }
-            FigmaNavItem {
-                objectName: "mainNav6"
-                Layout.fillWidth: true
-                text: "语音随记"
-                iconAsset: "../assets/figma/icon-book.svg"
-                checked: root.currentPage === 6
-                onClicked: root.currentPage = 6
-            }
-            FigmaNavItem { objectName: "mainNav3"; Layout.fillWidth: true; text: "平面触控"; symbol: "pointer"; checked: root.currentPage === 3; onClicked: root.currentPage = 3 }
-            FigmaNavItem { objectName: "mainNav5"; Layout.fillWidth: true; text: "自动锁屏"; symbol: "lock"; checked: root.currentPage === 5; onClicked: root.currentPage = 5 }
-            Item { Layout.fillHeight: true }
             Item {
                 objectName: "sidebarUtilityBar"
                 Layout.fillWidth: true; Layout.preferredHeight: 44
@@ -720,7 +777,7 @@ ApplicationWindow {
                 width: Math.max(200, parent.width - 220); spacing: 0
                 Label { height: (root.currentPage === 1 || root.currentPage === 2) ? 36 : implicitHeight; verticalAlignment: Text.AlignVCenter; text: root.pageTitles[root.currentPage]; color: uiTheme.text; font.pixelSize: 28; font.weight: Font.Bold }
                 Label {
-                    visible: root.currentPage !== 0 && root.currentPage !== 6
+                    visible: root.currentPage > 0 && root.currentPage < 6
                     height: (root.currentPage === 1 || root.currentPage === 2) ? 24 : implicitHeight
                     verticalAlignment: Text.AlignVCenter
                     width: parent.width; elide: Text.ElideRight
@@ -867,9 +924,22 @@ ApplicationWindow {
     }
 
     VoiceNotesPage {
+        id: voiceNotesPage
         parent: pageBody; anchors.fill: parent
         visible: root.currentPage === 6
         notes: appController.voiceNotes || null
+    }
+
+    VoiceMemosPage {
+        parent: pageBody; anchors.fill: parent
+        visible: root.currentPage === 7 || root.currentPage === 8
+        showTodos: root.currentPage === 7
+        notes: voiceNotesPage.notes
+        onSourceRequested: noteId => {
+            root.expandedVoiceNavigation = "notes"
+            root.currentPage = 6
+            voiceNotesPage.openSource(noteId)
+        }
     }
 
         PreferencesDialog {
