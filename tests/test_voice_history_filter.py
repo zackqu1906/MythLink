@@ -165,3 +165,28 @@ def test_processing_mode_is_projected_from_record_evidence(tmp_path, mode, reque
     entry = ModificationDatasetCollector._history_entry(tmp_path, record)
     assert entry['processingMode'] == expected
     assert record['mode'] == {'selected': mode}
+
+
+def test_display_limit_applies_after_filtering_and_updates_at_the_boundary():
+    rows = [dict(interactionId=str(i), text="常见词" if i < 235 else "仅旧记录") for i in range(240)]
+    source = _VoiceHistoryListModel(rows)
+    matches = VoiceHistoryFilter(source)
+    visible = matches.visibleMatches
+
+    def ids():
+        return [visible.index(i, 0).data(matches.ENTRY_ROLE)["interactionId"] for i in range(visible.rowCount())]
+
+    assert matches.count == 240 and ids() == [str(i) for i in range(200)]
+    matches.searchText = "仅旧记录"
+    assert ids() == [str(i) for i in range(235, 240)]
+    matches.searchText = "常见词"
+    assert matches.count == 235 and len(ids()) == 200
+    rows[0] = dict(rows[0], text="已修改")
+    source.replace_entries(rows)
+    assert matches.count == 234 and ids() == [str(i) for i in range(1, 201)]
+    rows[0] = dict(rows[0], text="常见词")
+    source.replace_entries(rows)
+    assert ids() == [str(i) for i in range(200)]
+    matches.searchText = ""
+    source.replace_entries(rows[1:])
+    assert matches.count == 239 and ids() == [str(i) for i in range(1, 201)]

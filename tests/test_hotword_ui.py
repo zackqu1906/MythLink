@@ -45,19 +45,15 @@ def open_library(root, size):
     from PySide6.QtCore import QPointF
     from PySide6.QtTest import QTest
     root.resize(*size)
-    root.setProperty("currentPage", 1)
     root.show()
     QTest.qWait(80)
-    scroll = item(root, "mainPageScroll").property("contentItem")
-    before = scroll.property("contentY")
-    click(root, "voiceHotwordLibraryButton")
-    QTest.qWait(350)
+    root.openCategory("voice", "words")
+    QTest.qWait(180)
     library = item(root, "personalHotwordSettings")
-    assert library.property("visible")
-    assert scroll.property("contentY") == pytest.approx(before, abs=1)
-    # Opening preserves the viewport. Scroll explicitly before operating on tags.
-    top = library.mapToItem(scroll, QPointF()).y() + scroll.property("contentY")
-    scroll.setProperty("contentY", min(top, max(0, scroll.property("contentHeight") - scroll.height())))
+    assert library.isVisible()
+    viewport = item(root, "runtimeSettingsScroll").property("contentItem")
+    top = library.mapToItem(viewport, QPointF()).y() + viewport.property("contentY")
+    viewport.setProperty("contentY", min(top, viewport.property("contentHeight") - viewport.height()))
     QTest.qWait(50)
 
 
@@ -171,9 +167,8 @@ def test_compact_library_hover_actions_add_search_and_edit(inline_ui, tmp_path, 
     assert not item(root, "personalHotwordSettings").property("dragging")
     screenshot(root, tmp_path, f"hotword-library-{size[0]}.png")
     assert before == (list(bridge.messages), c.inlineInput._utterance_id, c.inlineInput._view.copy())
-    click(root, "hotwordCollapseButton")
-    QTest.qWait(250)
-    assert not item(root, "mainPageScroll").property("hotwordsExpanded")
+    click(root, "settingsApplyButton")
+    assert not root.property("settingsCategory")
 
 
 @pytest.mark.parametrize("size", [(1440, 940), (940, 700)])

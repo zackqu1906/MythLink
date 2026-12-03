@@ -7,7 +7,7 @@ from PySide6.QtCore import QObject, Property, QTimer, Signal, Slot
 
 def _empty_totals():
     return dict(records=0, inputCharacters=0, completedOperations=0, voiceSeconds=0.0,
-                missingText=0, missingDuration=0)
+                missingText=0, missingDuration=0, dictations=0, edits=0)
 
 
 def summarize_history(entries, *, now=None):
@@ -41,6 +41,7 @@ def summarize_history(entries, *, now=None):
             contribution["missingDuration"] = 1
         if entry.get("outcome") in {"applied", "confirm"} and entry.get("mode") in {"dictation", "edit"}:
             contribution["completedOperations"] = 1
+            contribution["dictations" if entry["mode"] == "dictation" else "edits"] = 1
             if entry["mode"] == "dictation":
                 text = entry.get("candidateText")
                 if entry.get("candidateAvailable") is True and isinstance(text, str):

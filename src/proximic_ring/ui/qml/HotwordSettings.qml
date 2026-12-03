@@ -5,6 +5,7 @@ import QtQuick.Templates as T
 
 Rectangle {
     id: panel
+    property bool embedded: false
     required property var service
     property bool dragging: false
     property string draggedId: ""
@@ -125,6 +126,12 @@ Rectangle {
         hoverIndex = -1
         renameDialog.open()
     }
+    component UsageDot: Rectangle {
+        property bool selected: false
+        implicitWidth: 6; implicitHeight: 6; radius: 3
+        color: selected ? theme.settingsInk : "transparent"
+        border.width: selected ? 0 : 1; border.color: theme.settingsInk
+    }
     Component.onCompleted: sync()
     onVisibleChanged: if (!visible) cancelDrag()
     Connections { target: panel.service; function onChanged() { panel.sync() } }
@@ -134,19 +141,29 @@ Rectangle {
         anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
         anchors.margins: 20
         spacing: 14
-        RowLayout {
-            Layout.fillWidth: true; spacing: 12
-            Label { text: "热词库"; color: theme.text; font.pixelSize: 22; font.weight: Font.Medium }
-            Image { source: "../assets/figma/redesign-567-32842-usage-indicator.svg" }
-            Label { text: "识别已选"; color: theme.muted; font.pixelSize: 14 }
-            Image { source: "../assets/figma/redesign-567-32842-usage-indicator1.svg" }
-            Label { text: "识别候选"; color: theme.muted; font.pixelSize: 14 }
-            Item { Layout.fillWidth: true }
-            Label { text: "自动学习"; color: theme.text; font.pixelSize: 16 }
-            FigmaSwitch { objectName: "hotwordAutoLearnToggle"; checked: panel.service.autoLearn; Accessible.name: "自动收录语音纠正词并记住常用联想"; onToggled: panel.service.autoLearn = checked }
-            FigmaAction { objectName: "hotwordCollapseButton"; symbol: "close"; quiet: true; implicitWidth: 24; implicitHeight: 32; Accessible.name: "关闭热词库"; onClicked: { panel.cancelDrag(); panel.closeRequested() } }
+        Label { visible: !panel.embedded; text: "热词库"; color: theme.text; font.pixelSize: 15; font.weight: Font.DemiBold }
+        GridLayout {
+            Layout.fillWidth: true
+            columns: content.width >= legend.implicitWidth + learning.implicitWidth + columnSpacing ? 2 : 1
+            columnSpacing: 12; rowSpacing: 6
+            RowLayout {
+                id: legend
+                Layout.fillWidth: true; spacing: 6
+                UsageDot { selected: true }
+                Label { text: "识别已选"; color: theme.muted; font.pixelSize: 12 }
+                UsageDot { Layout.leftMargin: 6 }
+                Label { text: "识别候选"; color: theme.muted; font.pixelSize: 12 }
+                Item { Layout.fillWidth: true }
+            }
+            RowLayout {
+                id: learning
+                spacing: 8
+                Label { text: "自动学习"; color: theme.text; font.pixelSize: 14 }
+                FigmaSwitch { objectName: "hotwordAutoLearnToggle"; checked: panel.service.autoLearn; Accessible.name: "自动收录语音纠正词并记住常用联想"; onToggled: panel.service.autoLearn = checked }
+                FigmaAction { objectName: "hotwordCollapseButton"; visible: !panel.embedded; symbol: "close"; quiet: true; implicitWidth: 24; implicitHeight: 32; Accessible.name: "关闭热词库"; onClicked: { panel.cancelDrag(); panel.closeRequested() } }
+            }
         }
-        Label { text: "添加热词"; color: theme.text; font.pixelSize: 16 }
+        Label { text: "添加热词"; color: theme.text; font.pixelSize: 14; font.weight: Font.Medium }
         RowLayout {
             Layout.fillWidth: true; spacing: 8
             FigmaTextField {
@@ -160,7 +177,7 @@ Rectangle {
             }
             FigmaAction {
                 objectName: "hotwordAddButton"
-                text: "添加热词"; primary: true; font.pixelSize: 16; implicitWidth: 108
+                text: "添加热词"; primary: true
                 enabled: newWord.text.trim().length > 0 && !panel.dragging
                 onClicked: if (panel.service.add(newWord.text)) newWord.text = ""
             }
@@ -185,12 +202,17 @@ Rectangle {
                 property int currentIndex: 0
                 readonly property int count: vocabulary.count
                 anchors.fill: parent
+                anchors.rightMargin: wordsBar.implicitWidth
                 contentWidth: width
                 contentHeight: Math.max(height, tagFlow.implicitHeight + 8)
                 clip: true
                 interactive: !panel.dragging
                 boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar { width: 5 }
+                ScrollBar.vertical: SettingsScrollBar {
+                    id: wordsBar
+                    parent: words.parent
+                    anchors.left: words.right; anchors.top: words.top; anchors.bottom: words.bottom
+                }
                 function rects() {
                     let result = [], x = 4, y = 4
                     for (let i = 0; i < tags.count; ++i) {
@@ -274,7 +296,7 @@ Rectangle {
                                 opacity: tile.wordEnabled ? 1 : 0.55
                                 Behavior on opacity { NumberAnimation { duration: 120 } }
                                 Behavior on border.color { ColorAnimation { duration: 100 } }
-                                Image { x: 12; anchors.verticalCenter: parent.verticalCenter; source: tile.selected ? "../assets/figma/redesign-567-32842-usage-indicator.svg" : "../assets/figma/redesign-567-32842-usage-indicator1.svg"; visible: panel.draggedId !== tile.wordId }
+                                UsageDot { x: 12; anchors.verticalCenter: parent.verticalCenter; selected: tile.selected; visible: panel.draggedId !== tile.wordId }
                                 Label {
                                     id: tagLabel
                                     objectName: "hotwordLabel_" + tile.wordId
@@ -282,14 +304,11 @@ Rectangle {
                                     anchors.right: parent.right; anchors.rightMargin: 12
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: tile.word; textFormat: Text.PlainText; elide: Text.ElideRight
-                                    color: tile.wordEnabled ? theme.text : theme.muted; font.pixelSize: 16; font.weight: Font.Medium
+                                    color: tile.wordEnabled ? theme.text : theme.muted; font.pixelSize: 14; font.weight: Font.Medium
                                     font.strikeout: !tile.wordEnabled
                                     opacity: panel.draggedId === tile.wordId ? 0 : 1
                                     Behavior on opacity { NumberAnimation { duration: 100 } }
                                 }
-                                ToolTip.visible: panel.hoverIndex === tile.index && pointer.containsMouse && !panel.dragging
-                                ToolTip.delay: 600
-                                ToolTip.text: "第 " + tile.position + " 位 · " + tile.source + " · " + (tile.selected ? "识别和编辑启用" : tile.wordEnabled ? "编辑启用，移到前面可优先用于识别" : "已停用") + "\n" + tile.word
                             }
                         }
                     }
@@ -299,7 +318,7 @@ Rectangle {
                     visible: vocabulary.count === 0
                     text: panel.searching ? "没有匹配的热词" : "添加名字与术语，用于语音识别、编辑和笔画联想。"
                     horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap
-                    color: theme.muted; font.pixelSize: 14
+                    color: theme.muted; font.pixelSize: 12
                 }
             }
             MouseArea {
@@ -432,14 +451,14 @@ Rectangle {
                 }
             }
         }
-        Label { Layout.fillWidth: true; text: panel.service.summary; color: theme.muted; font.pixelSize: 14; wrapMode: Text.Wrap }
+        Label { Layout.fillWidth: true; text: panel.service.summary; color: theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap }
         Label {
             Layout.fillWidth: true
             text: panel.searching ? "清空搜索后可拖动排序。" : panel.dragging ? "拖到任意位置，松手保存 · Esc 取消本次拖动" : "拖动调整优先级 · 悬停修改或删除 · Alt + 方向键排序"
-            color: panel.dragging ? theme.primary : theme.muted; font.pixelSize: 14; wrapMode: Text.Wrap
+            color: panel.dragging ? theme.primary : theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
         }
         Label { Layout.fillWidth: true; text: "自动添加仅收录明确纠正的词；撤销编辑时撤回本次学习。"; color: theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap }
-        Label { objectName: "hotwordMessage"; Layout.fillWidth: true; visible: text.length > 0; text: panel.service.message; textFormat: Text.PlainText; color: theme.muted; font.pixelSize: 11; wrapMode: Text.Wrap }
+        Label { objectName: "hotwordMessage"; Layout.fillWidth: true; visible: text.length > 0; text: panel.service.message; textFormat: Text.PlainText; color: theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap }
     }
     component TagAction: T.Button {
         id: action
@@ -455,9 +474,6 @@ Rectangle {
         onHoveredChanged: { if (hovered) hoverExit.stop(); else hoverExit.restart() }
         onPressedChanged: { if (pressed) hoverExit.stop(); else Qt.callLater(panel.sync) }
         HoverHandler { enabled: action.enabled; cursorShape: Qt.PointingHandCursor }
-        ToolTip.visible: (enabled && hovered)
-        ToolTip.delay: 550
-        ToolTip.text: text
         background: Item {
             Rectangle {
                 objectName: action.objectName + "Face"
@@ -465,15 +481,15 @@ Rectangle {
                 radius: width / 2
                 color: action.destructive
                     ? (action.down ? "#FFACA5" : (action.enabled && action.hovered) ? "#FFC7C1" : "#FFE1DD")
-                    : (action.down ? "#AEC4FA" : (action.enabled && action.hovered) ? "#CAD9FF" : "#E0E9FF")
-                border.color: action.activeFocus ? theme.primary : action.destructive ? "#F0ADA7" : "#ACC1F3"
+                    : (action.down ? "#CCCCCC" : (action.enabled && action.hovered) ? "#DDDDDD" : theme.settingsSurface)
+                border.color: action.activeFocus ? theme.primary : action.destructive ? "#F0ADA7" : "#BBBBBB"
                 Behavior on color { ColorAnimation { duration: 100 } }
             }
         }
         contentItem: UiIcon {
             objectName: action.objectName + "Icon"
             symbol: action.symbol; tint: true
-            ink: action.destructive ? "#AD3540" : "#3155AB"
+            ink: action.destructive ? "#AD3540" : theme.settingsInk
         }
     }
     FigmaDialog {

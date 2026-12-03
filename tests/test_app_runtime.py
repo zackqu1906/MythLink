@@ -456,8 +456,9 @@ def test_ui_runtime_reports_stage2_decisions_to_the_log(monkeypatch):
     assert "decision=ACTIVATE" in stage2_state
 
 
+@pytest.mark.parametrize("cancel_during_stall", [False, True])
 def test_ui_runtime_cancels_current_utterance_without_disabling_next_audio(
-    monkeypatch,
+    monkeypatch, cancel_during_stall,
 ):
     events = []
 
@@ -473,9 +474,15 @@ def test_ui_runtime_cancels_current_utterance_without_disabling_next_audio(
         def start_stream(self, *, buffer_audio=True):
             return None
 
-        def read(self, _frames):
+        def read_interruptible(self, _frames, *, should_interrupt):
             self.read_count += 1
-            return [0.0] if self.read_count <= 2 else None
+            if cancel_during_stall and self.read_count == 1:
+                cancel_event.set()
+                assert should_interrupt(), "waiting for PCM blocks cancellation"
+                raise InterruptedError()
+            if cancel_during_stall:
+                assert not cancel_event.is_set()
+            return [0.0] if self.read_count <= 3 else None
 
         def close(self):
             return None
@@ -514,7 +521,8 @@ def test_ui_runtime_cancels_current_utterance_without_disabling_next_audio(
     recognition_event = threading.Event()
     recognition_event.set()
     cancel_event = threading.Event()
-    cancel_event.set()
+    if not cancel_during_stall:
+        cancel_event.set()
 
     RecognitionRuntime(RuntimeSettings()).run(
         threading.Event(),

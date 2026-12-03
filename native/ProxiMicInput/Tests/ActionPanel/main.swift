@@ -47,9 +47,9 @@ guard let window = NSApp.windows.first(where: { $0.contentView.map { find($0, "s
       let label = find(content, "status") as? NSTextField else { fatalError("missing palette") }
 palette.applyPresentation(ActionPanelPresentation(phase: .error, error: cases[0].0))
 check(!errorSymbol.isHidden && errorSymbol.image === VoiceHudAssets.image("status-error"), "failure lost the original Figma error icon")
-check(label.textColor == VoiceHudStyle.text && label.toolTip == cases[0].0, "error text or complete cause was lost")
+check(label.textColor == VoiceHudStyle.text && label.toolTip == nil && label.accessibilityHelp() == cases[0].0, "error text or complete cause was lost")
 palette.applyPresentation(ActionPanelPresentation(phase: .listening, error: "", empty: true))
-check(errorSymbol.isHidden && label.textColor == VoiceHudStyle.text && label.toolTip == label.stringValue,
+check(errorSymbol.isHidden && label.textColor == VoiceHudStyle.text && label.toolTip == nil && label.accessibilityLabel() == label.stringValue,
       "next utterance kept stale error styling or tooltip")
 palette.hide()
 print("PASS Figma error indicator preserves the complete cause and resets on the next utterance")
@@ -146,8 +146,8 @@ session.update("扩写", final: false)
 palette.update(session)
 checkActionFit(3)
 try capture("listening")
-check(cancelHint.toolTip?.contains("取消") == true && !cancelHint.isHidden && !editHint.isHidden, "listening hints do not follow existing availability")
-check(!polishHint.isHidden && polishHint.toolTip == "下滑 · 结束听写并润色本句", "listening is missing its polish hint")
+check(cancelHint.accessibilityLabel()?.contains("取消") == true && !cancelHint.isHidden && !editHint.isHidden, "listening hints do not follow existing availability")
+check(!polishHint.isHidden && polishHint.accessibilityLabel() == "下滑 · 结束听写并润色本句", "listening is missing its polish hint")
 let snapshot = (session.phase, session.revision, session.raw)
 var reordered = VoiceHudBindings()
 reordered.apply(["undo": ["swipe-right", "snap", "double-index-pinch"], "confirm": [], "end": [],
@@ -155,7 +155,7 @@ reordered.apply(["undo": ["swipe-right", "snap", "double-index-pinch"], "confirm
 palette.configureGestureHints(reordered)
 check(cancelHint.gestures == ["swipe-right", "snap", "double-index-pinch"] && cancelHint.title == "取消" && editHint.title == "修改" && editHint.gestures == ["tap"], "gesture and caption cannot be recombined")
 check(polishHint.gestures == ["middle-pinch", "clench", "swipe-up"], "polish hint did not follow configured gestures")
-check(polishHint.toolTip?.contains("上滑") == true, "extra alternatives are missing from the accessible hint")
+check(polishHint.accessibilityLabel()?.contains("上滑") == true, "extra alternatives are missing from the accessible hint")
 check(session.phase == snapshot.0 && session.revision == snapshot.1 && session.raw == snapshot.2, "display configuration changed the transaction")
 try capture("custom-bindings")
 var doubleHints = reordered
@@ -219,7 +219,7 @@ palette.update(session)
 check(spinner.isHidden && spinner.rotor.animationKeys()?.isEmpty != false, "completion left spinner running")
 check(window.frame.size == processingSize, "unchanged action count resized the window")
 checkActionFit(1)
-check(cancelHint.toolTip?.contains("还原听写") == true && editHint.isHidden, "settled hints imply unavailable editing")
+check(cancelHint.accessibilityLabel()?.contains("还原听写") == true && editHint.isHidden, "settled hints imply unavailable editing")
 try capture("edited")
 var reportedFrames: [[Double]] = []
 palette.onPosition = { reportedFrames.append($0) }
@@ -285,7 +285,7 @@ try capture("listening-large")
 palette.configureAppearance(VoiceHudAppearance())
 readySession.finish()
 palette.update(readySession)
-check(!polishHint.isHidden && polishHint.toolTip == "下滑 · 结束听写并润色本句", "final recognition wait lost the polish hint")
+check(!polishHint.isHidden && polishHint.accessibilityLabel() == "下滑 · 结束听写并润色本句", "final recognition wait lost the polish hint")
 readySession.update("下一句", final: true)
 palette.update(readySession)
 palette.position(caret: oldCaret, clientLevel: 0)
@@ -301,7 +301,7 @@ for sample in [screenCorner, screenCorner, oldCaret, screenCorner, oldCaret] {
 print("PASS transient hover geometry never moves the settled dictation window")
 checkActionFit(2)
 check(cancelHint.title == "撤销" && polishHint.title == "润色", "settled actions lost their text captions")
-check(!polishHint.isHidden && editHint.isHidden && polishHint.toolTip == "下滑 · 润色本句", "dictated text is missing its polish hint")
+check(!polishHint.isHidden && editHint.isHidden && polishHint.accessibilityLabel() == "下滑 · 润色本句", "dictated text is missing its polish hint")
 try capture("dictated")
 readySession.polish(restoringRawOnUndo: true)
 palette.update(readySession)
@@ -433,7 +433,7 @@ check(redoSession.systemUndoPending && undoCheck.isHidden, "undo animated before
 deliveryReceipt?("系统撤销未返回发送回执")
 check(undoCheck.isHidden && !errorSymbol.isHidden, "failed receipt displayed a successful undo")
 redoSession.systemUndo { $0(nil) }
-check(redoSession.phase == .undone && label.stringValue == "已撤销" && label.toolTip == "已撤销",
+check(redoSession.phase == .undone && label.stringValue == "已撤销" && label.accessibilityLabel() == "已撤销",
       "system undo should show the same completion message as ordinary undo")
 if !VoiceHudMotion.reduced {
     palette.hide()

@@ -44,66 +44,85 @@ ColumnLayout {
         return "较昨日 " + (delta > 0 ? "+" : "−") + formatted.value + " " + formatted.unit
     }
 
-    RowLayout {
-        Layout.fillWidth: true; spacing: 12
-        Repeater {
-            model: [{key: "inputCharacters", label: "输入字数", unit: "字", icon: "history", tint: "#F2F3FC"},
-                    {key: "voiceSeconds", label: "语音使用时长", unit: "秒", icon: "clock", tint: "#EDF5FF"},
-                    {key: "completedOperations", label: "完成语音操作", unit: "次", icon: "operation", tint: "#F0F3FF"}]
-            delegate: Rectangle {
-                id: card
-                required property var modelData
-                readonly property bool available: panel.known(modelData.key, panel.totals)
-                readonly property var formatted: modelData.key === "voiceSeconds" ? panel.duration(panel.totals.voiceSeconds)
-                    : {value: panel.countText(panel.totals[modelData.key]), unit: modelData.unit}
-                objectName: "homeStat_" + modelData.key
-                Layout.fillWidth: true; Layout.preferredWidth: 160; Layout.minimumWidth: 0; Layout.preferredHeight: 234
-                radius: 12; color: theme.surface; border.color: theme.line
-                Accessible.role: Accessible.StaticText
-                Accessible.name: modelData.label + "：" + (available ? panel.totals[modelData.key] + " " + modelData.unit : "数据不完整")
-                HoverHandler { id: hover }
-                ToolTip.visible: hover.hovered
-                ToolTip.delay: 400
-                ToolTip.text: card.Accessible.name
-                ColumnLayout {
-                    anchors.fill: parent; anchors.margins: 16; spacing: 8
-                    RowLayout {
-                        Layout.fillWidth: true
-                    Rectangle {
-                        width: 32; height: 32; radius: 8; color: theme.selection
-                        FigmaIcon { anchors.centerIn: parent; width: 24; height: 24; symbol: card.modelData.icon }
-                    }
-                    Item { Layout.fillWidth: true }
-                    FigmaAction { objectName: card.modelData.key === "inputCharacters" ? "homeStatsInfo" : ""; visible: card.modelData.key === "inputCharacters"; symbol: "more"; quiet: true; implicitWidth: 24; implicitHeight: 24; Accessible.name: "统计范围与说明"; onClicked: explanation.open() }
-                    }
-                    Item {
-                        Layout.fillWidth: true
-                        implicitHeight: valueLabel.implicitHeight
-                        Label {
-                            id: valueLabel
-                            objectName: "homeStatValue_" + card.modelData.key
-                            width: Math.min(implicitWidth, Math.max(0, parent.width - unitLabel.implicitWidth - 4))
-                            text: card.available ? card.formatted.value : "—"
-                            font.pixelSize: 36; font.weight: Font.DemiBold; color: theme.text
-                            fontSizeMode: Text.Fit; minimumPixelSize: 20; elide: Text.ElideRight
+    Rectangle {
+        Layout.fillWidth: true; Layout.fillHeight: true
+        implicitHeight: Math.max(224, statsContent.implicitHeight + 36)
+        radius: 12; color: theme.surface; border.color: theme.line
+        ColumnLayout {
+            id: statsContent
+            anchors.fill: parent; anchors.margins: 16
+            anchors.topMargin: 18; anchors.bottomMargin: 18; spacing: 12
+            RowLayout {
+                Layout.fillWidth: true; Layout.preferredHeight: 40; Layout.fillHeight: false
+                Label { Layout.fillWidth: true; text: "使用统计"; font.pixelSize: 16; font.weight: Font.DemiBold; color: theme.text }
+                Row {
+                    spacing: 2
+                    Repeater {
+                        model: ["今日", "全部"]
+                        FigmaAction {
+                            required property string modelData; required property int index
+                            objectName: index === 0 ? "homeStatsToday" : "homeStatsAll"
+                            font.pixelSize: 12; leftPadding: 7; rightPadding: 7; implicitHeight: 26
+                            text: modelData; quiet: panel.todaySelected !== (index === 0)
+                            onClicked: panel.todaySelected = index === 0
                         }
-                        Label {
-                            id: unitLabel
-                            x: valueLabel.width + 4
-                            anchors.bottom: valueLabel.bottom; anchors.bottomMargin: 7
-                            text: card.formatted.unit; color: theme.muted; font.pixelSize: 12
-                        }
-                    }
-                    Label { Layout.fillWidth: true; text: card.modelData.label; color: theme.text; font.pixelSize: 16; elide: Text.ElideRight }
-                    Item { Layout.fillHeight: true }
-                    Rectangle { Layout.fillWidth: true; height: 1; color: theme.line }
-                    Label {
-                        objectName: "homeStatHint_" + card.modelData.key
-                        Layout.fillWidth: true; Layout.preferredHeight: 28
-                        text: panel.footer(card.modelData.key, card.modelData.unit)
-                        color: theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
                     }
                 }
+            }
+            Row {
+                id: metrics
+                Layout.fillWidth: true; Layout.fillHeight: true; spacing: width >= 300 ? 20 : 12
+                Repeater {
+                    model: [{key:"inputCharacters",label:"输入字数",unit:"字",icon:"history"},
+                            {key:"voiceSeconds",label:"语音时长",unit:"秒",icon:"clock"},
+                            {key:"completedOperations",label:"完成操作",unit:"次",icon:"operation"}]
+                    Item {
+                        id: metric
+                        required property var modelData
+                        required property int index
+                        readonly property var number: modelData.key === "voiceSeconds" ? panel.duration(panel.totals.voiceSeconds)
+                            : {value: panel.countText(panel.totals[modelData.key]), unit: modelData.unit}
+                        objectName: "homeStat_" + modelData.key
+                        width: Math.max(1, (metrics.width - 2 * metrics.spacing) / 3)
+                        implicitHeight: metricContent.implicitHeight
+                        anchors.verticalCenter: parent.verticalCenter
+                        Rectangle {
+                            visible: metric.index > 0
+                            x: -Math.round(metrics.spacing / 2)
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 1; height: Math.min(36, metric.height)
+                            color: theme.line
+                            Accessible.ignored: true
+                        }
+                        ColumnLayout {
+                            id: metricContent
+                            width: parent.width; spacing: 2
+                            RowLayout {
+                                spacing: 5
+                                FigmaIcon { visible: metric.width >= 82; symbol: metric.modelData.icon; tint: theme.muted; Layout.preferredWidth: 14; Layout.preferredHeight: 14 }
+                                Label { text: metric.modelData.label; color: theme.muted; font.pixelSize: 12 }
+                            }
+                            RowLayout {
+                                spacing: 3
+                                Label { objectName: "homeStatValue_" + metric.modelData.key; Layout.minimumWidth: 0
+                                    text: panel.known(metric.modelData.key,panel.totals) ? metric.number.value : "—"
+                                    color: theme.text; font.pixelSize: panel.width < 310 ? 21 : 24; font.weight: Font.DemiBold; elide: Text.ElideRight }
+                                Label { text: metric.number.unit; font.pixelSize: 12; color: theme.muted; Layout.alignment: Qt.AlignBaseline }
+                            }
+                        }
+                        readonly property string hint: panel.footer(modelData.key, modelData.unit)
+                        Accessible.description: hint
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true; Layout.fillHeight: false; Layout.preferredHeight: 32; spacing: 6
+                Rectangle { width: 6; height: 6; radius: 3; color: theme.primary }
+                Label { text: "听写 " + panel.totals.dictations + " 次"; font.pixelSize: 12; color: theme.muted }
+                Rectangle { Layout.leftMargin: 8; width: 6; height: 6; radius: 3; color: "#8FA8EC" }
+                Label { text: "编辑 " + panel.totals.edits + " 次"; font.pixelSize: 12; color: theme.muted }
+                Item { Layout.fillWidth: true }
+                FigmaAction { objectName: "homeStatsInfo"; symbol: "help"; quiet: true; implicitWidth: 26; implicitHeight: 26; leftPadding: 3; rightPadding: 3; Accessible.name: "查看统计说明"; onClicked: explanation.open() }
             }
         }
     }

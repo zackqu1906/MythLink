@@ -6,12 +6,14 @@ import QtQuick.Layouts
 Basic.Button {
     id: control
     property string symbol: ""
+    property int iconSize: 20
     property bool primary: false
     property bool joinedLeft: false
     property bool joinedRight: false
     property bool quiet: false
     property bool navigation: false
     property url trailingAsset: ""
+    property color hoverColor: theme.subtle
     property color primaryColor: theme.primary
     property color primaryHoverColor: theme.primaryHover
     property color primaryPressedColor: theme.primaryPressed
@@ -23,7 +25,7 @@ Basic.Button {
     topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
     leftPadding: text.length ? (navigation ? 20 : 16) : 0; rightPadding: text.length ? (navigation ? 8 : 16) : 0
     topPadding: 0; bottomPadding: 0
-    font.family: theme.family; font.pixelSize: navigation ? 16 : 14; font.weight: Font.Medium
+    font.family: theme.family; font.pixelSize: navigation ? 16 : theme.bodySize; font.weight: Font.Medium
     hoverEnabled: enabled
     opacity: enabled ? 1 : 0.45
     Accessible.name: text
@@ -34,7 +36,7 @@ Basic.Button {
         topRightRadius: control.joinedRight ? 0 : radius
         bottomRightRadius: topRightRadius
         color: control.primary ? (control.enabled && control.down ? control.primaryPressedColor : control.enabled && control.hovered ? control.primaryHoverColor : control.primaryColor)
-            : control.enabled && control.down ? theme.selection : control.enabled && control.hovered ? theme.subtle : control.quiet ? "transparent" : theme.background
+            : control.enabled && control.down ? theme.selection : control.enabled && control.hovered ? control.hoverColor : control.quiet ? "transparent" : theme.background
         border.width: control.enabled && control.visualFocus ? 2 : control.primary || control.quiet ? 0 : 1
         border.color: control.visualFocus ? control.primaryColor : theme.line
     }
@@ -44,7 +46,7 @@ Basic.Button {
         FigmaIcon {
             objectName: control.objectName + "Icon"
             visible: control.symbol.length > 0; symbol: control.symbol
-            Layout.preferredWidth: 20; Layout.preferredHeight: 20
+            Layout.preferredWidth: control.iconSize; Layout.preferredHeight: control.iconSize
             Layout.fillWidth: control.iconOnly
             Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
         }

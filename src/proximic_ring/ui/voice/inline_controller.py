@@ -80,7 +80,8 @@ class InlineInputController(QObject):
         self._compatibility_requests = set()
         from ...gestures.gesture_settings import GestureBindings
         self._gesture_hints = GestureBindings().as_dict()
-        self.automatic_polish = DEFAULT_AUTOMATIC_POLISH
+        self.configured_automatic_polish = DEFAULT_AUTOMATIC_POLISH
+        self._guided_manual = False
         self._hud_scale_percent = 80
         self._redo_enabled = False
         self._history_action_mode = DEFAULT_HISTORY_ACTION_MODE
@@ -693,8 +694,22 @@ class InlineInputController(QObject):
         self._gesture_hints = snapshot
         self._publish_gesture_hints()
 
+    @property
+    def automatic_polish(self):
+        return self.configured_automatic_polish and not self._guided_manual
+
+    @automatic_polish.setter
+    def automatic_polish(self, value):
+        self.configured_automatic_polish = bool(value)
+
+    def set_guided_manual(self, enabled):
+        if self._guided_manual != enabled:
+            self._guided_manual = enabled
+            if self.configured_automatic_polish:
+                self.configure()
+
     def set_automatic_polish(self, value):
-        self.automatic_polish = bool(value)
+        self.automatic_polish = value
         self.configure()
 
     def _publish_gesture_hints(self):
@@ -1198,6 +1213,9 @@ class InlineInputController(QObject):
             return False
         if not self._enabled or self._closed:
             return False
+        guide = getattr(self.parent(), "firstUseVoiceGuide", None)
+        if guide and guide.awaiting_polish_here():
+            return False
         self._gesture_source_activation.invalidate_restore()
         self.actionRequested.emit("begin")
         self._clear_action_pending()
@@ -1208,7 +1226,7 @@ class InlineInputController(QObject):
         self.settled_session_id = 0
         self._session_id = 0
         origin = self._foreground_identity()
-        self.session_automatic = bool(self.automatic_mode)
+        self.session_automatic = bool(self.automatic_mode and not self._guided_manual)
         self.session_routed_edit = bool(self.routed_edit_mode and not self.session_automatic)
         self.session_basic_dictation = False
         pending_focus, self._pending_gesture_focus = self._pending_gesture_focus, None
@@ -1404,6 +1422,9 @@ class InlineInputController(QObject):
 
     @Slot()
     def convert(self):
+        guide = getattr(self.parent(), "firstUseVoiceGuide", None)
+        if guide and guide.key and not guide.allows_conversion():
+            return
         if self.session_automatic:
             self.finish()
             return

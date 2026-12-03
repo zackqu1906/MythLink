@@ -18,6 +18,44 @@ from ...touchpad.click_diagnostics import click_record, start_click_diagnostics
 TOUCHPAD_REQUEST_MAX_AGE = .250
 
 
+def _voice_guide_geometry(message):
+    from ...desktop.text_focus import FocusError, MacAX
+
+    ax = MacAX()
+    pid = message['pid']
+    front = ax.front()
+    if front['pid'] != pid:
+        return {'focused': False}
+    result = {'window_id': front.get('window', 0)}
+    if ax.ax.AXIsProcessTrusted():
+        app = ax.application(pid)
+        try:
+            window = ax.attr(app, 'AXFocusedWindow')
+            if window is not None:
+                result['window'] = ax.rect(window)
+        except FocusError:
+            pass
+        try:
+            field = ax.attr(app, 'AXFocusedUIElement')
+            if field is not None:
+                result['field'] = ax.rect(field)
+                selected = ax.attr(field, 'AXSelectedTextRange') if message.get('need_caret', True) else None
+                if selected is not None:
+                    # Use the insertion boundary when a multiline selection fills the field.
+                    valid, span = ax.ax.AXValueGetValue(selected, ax.ax.kAXValueCFRangeType, None)
+                    if valid and span[0] >= 0 and span[1] > 0:
+                        selected = ax.ax.AXValueCreate(ax.ax.kAXValueCFRangeType, (sum(span), 0))
+                    err, bounds = ax.ax.AXUIElementCopyParameterizedAttributeValue(field, 'AXBoundsForRange', selected, None)
+                    if not err and bounds is not None:
+                        ok, rect = ax.ax.AXValueGetValue(bounds, ax.ax.kAXValueCGRectType, None)
+                        if ok and rect.size.height > 0:
+                            result['caret'] = (rect.origin.x, rect.origin.y, max(1, rect.size.width), rect.size.height)
+        except FocusError:
+            pass  # Some editors only expose their field bounds.
+
+    return result
+
+
 class Dispatcher:
     def __init__(self):
         from ...desktop.app_shortcuts import LocalMacAppShortcuts
@@ -48,6 +86,8 @@ class Dispatcher:
 
     def handle(self, message):
         operation = message["operation"]
+        if operation == "voice_field_frame":
+            return {"result": _voice_guide_geometry(message)}
         if operation == "preview_undo_caret":
             from .wechat_native_keys import _post_preview_undo_caret
             moved = _post_preview_undo_caret(message["pid"], message["event_tag"], message["expires"])

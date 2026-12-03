@@ -22,8 +22,8 @@ ColumnLayout {
     spacing: 10
     objectName: "appGestureSettingsSection"
     signal wechatSetupRequested()
-    onSelectedAppChanged: service.recording = false
-    onVisibleChanged: { if (!visible) service.recording = false }
+    onSelectedAppChanged: if (service) service.recording = false
+    onVisibleChanged: { if (!visible && service) service.recording = false }
 
     Label {
         Layout.fillWidth: true

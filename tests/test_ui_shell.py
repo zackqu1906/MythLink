@@ -98,7 +98,7 @@ def test_settings_open_advanced_in_place_with_shared_back(inline_ui, tmp_path):
     _, _, _, root, _ = inline_ui
     root.setProperty("currentPage", 0)
     root.show()
-    QMetaObject.invokeMethod(root.findChild(QObject, "runtimeSettingsButton"), "click")
+    root.openCategory("voice", "")
     QTest.qWait(150)
     assert root.findChild(QObject, "settingsCategory2") is None
     assert root.findChild(QObject, "audioEncodingCombo") is None
@@ -111,24 +111,24 @@ def test_settings_open_advanced_in_place_with_shared_back(inline_ui, tmp_path):
     shots.mkdir(parents=True, exist_ok=True)
     assert root.grabWindow().save(str(shots / "settings.png"))
     dialog = root.findChild(QObject, "runtimeSettingsDialog")
-    showing, hiding = QSignalSpy(dialog.aboutToShow), QSignalSpy(dialog.aboutToHide)
-    QMetaObject.invokeMethod(root.findChild(QObject, "advancedSettingsButton"), "click")
+    geometry = dialog.position(), dialog.size()
+    visual_child(root.contentItem(), "settingsNav_models").click()
     QTest.qWait(160)
     assert root.findChild(QObject, "advancedSettingsPage").property("visible")
-    assert dialog.property("opened") and dialog.property("opacity") == 1
-    assert showing.count() == hiding.count() == 0
+    assert dialog.isVisible() and dialog.property("opacity") == 1
+    assert (dialog.position(), dialog.size()) == geometry
     assert root.findChild(QObject, "settingsPage4").property("visible")
     assert root.findChild(QObject, "settingsPage5").property("visible")
-    back = root.findChild(QObject, "settingsOverviewBackButton")
+    back = root.findChild(QObject, "settingsBackButton")
     assert back.property("visible")
-    assert back.property("navigation") and back.property("text") == "返回所有设置"
+    assert back.isEnabled()
     QTest.mouseClick(root, Qt.LeftButton, Qt.NoModifier,
                      back.mapToScene(QPointF(back.width() / 2, back.height() / 2)).toPoint())
     QTest.qWait(160)
-    assert dialog.property("opened") and dialog.property("opacity") == 1
-    assert showing.count() == hiding.count() == 0
+    assert dialog.isVisible() and dialog.property("opacity") == 1
+    assert (dialog.position(), dialog.size()) == geometry
     assert not root.findChild(QObject, "advancedSettingsPage").property("visible")
-    QMetaObject.invokeMethod(root.findChild(QObject, "runtimeSettingsDialog"), "close")
+    root.openWork(root.property("currentPage"))
 
 
 @pytest.mark.parametrize("size", [(1200, 780), (940, 700)])
@@ -141,13 +141,12 @@ def test_automatic_dictation_cleanup_switch_is_visible_and_only_changes_its_pref
     controller.inputRoutingMode = "auto"
     root.resize(*size); root.show()
     dialog = root.findChild(QObject, "runtimeSettingsDialog")
-    QMetaObject.invokeMethod(dialog, "open")
+    root.openCategory("voice", "")
     QTest.qWait(150)
-    QMetaObject.invokeMethod(root.findChild(QObject, "settingsAudioEntry"), "click")
+    root.openCategory("voice", "capture")
     QTest.qWait(80)
-    scroll = root.findChild(QObject, "runtimeSettingsScroll").property("contentItem")
-    scroll.setProperty("contentY", max(0, scroll.property("contentHeight") - scroll.height()))
-    QTest.qWait(50)
+    root.openCategory("voice", "automaticDictationCleanupSwitch")
+    QTest.qWait(120)
     control = root.findChild(QObject, "automaticDictationCleanupSwitch")
     assert control.property("visible") and control.property("checked")
     point = control.mapToScene(QPointF())
@@ -163,7 +162,7 @@ def test_automatic_dictation_cleanup_switch_is_visible_and_only_changes_its_pref
     shots.mkdir(parents=True, exist_ok=True)
     assert root.grabWindow().save(str(shots / f"settings-dictation-cleanup-{size[0]}.png"))
     controller.inputRoutingMode = "manual"
-    assert not control.property("visible") and not controller.automaticDictationCleanupEnabled
+    assert control.isVisible() and not control.isEnabled() and not controller.automaticDictationCleanupEnabled
     controller.inputRoutingMode = "auto"
     assert control.property("visible") and not control.property("checked")
     controller.automaticDictationCleanupEnabled = True
@@ -186,35 +185,33 @@ def test_settings_form_navigation_preserves_configuration_and_live_voice(inline_
     phase = controller.inlineInput.status
     dialog = root.findChild(QObject, "runtimeSettingsDialog")
     scroll = root.findChild(QObject, "runtimeSettingsScroll")
-    QMetaObject.invokeMethod(dialog, "open")
+    root.openCategory("voice", "")
     QTest.qWait(150)
-    QMetaObject.invokeMethod(root.findChild(QObject, "settingsAudioEntry"), "click")
+    root.openCategory("voice", "capture")
     QTest.qWait(60)
-    assert root.findChild(QObject, "settingsAudioGroup").property("visible")
-    assert root.findChild(QObject, "settingsInputGroup").property("visible")
+    assert root.findChild(QObject, "audioSourceCombo").property("visible")
+    assert root.findChild(QObject, "inputRoutingModeCombo").property("visible")
     assert root.findChild(QObject, "settingsCategory3") is None
     assert root.findChild(QObject, "microphoneDeviceRow") is None
-    assert not root.findChild(QObject, "voiceSensitivityRow").property("visible")
+    assert not root.findChild(QObject, "stage1SensitivitySlider").isEnabled()
     shots = Path(os.environ.get("MYTHLINK_SCREENSHOT_DIR", str(tmp_path)))
     shots.mkdir(parents=True, exist_ok=True)
     assert root.grabWindow().save(str(shots / f"settings-top-{size[0]}.png"))
-    QMetaObject.invokeMethod(root.findChild(QObject, "settingsOverviewBackButton"), "click")
-    QTest.qWait(60)
+    root.openCategory("models", "textModel")
+    QTest.qWait(120)
+    assert root.findChild(QObject, "advancedSettingsPage").isVisible()
     flick = scroll.property("contentItem")
     flick.setProperty("contentY", max(0, flick.property("contentHeight") - flick.height()))
     QTest.qWait(40)
     assert root.grabWindow().save(str(shots / f"settings-bottom-{size[0]}.png"))
-    # Bottom controls remain reachable without moving the fixed completion bar.
-    for name in ("advancedSettingsButton", "settingsApplyButton"):
+    for name in ("settingsBackButton", "settingsApplyButton"):
         control = root.findChild(QObject, name)
         point = control.mapToScene(QPointF())
         assert 0 <= point.x() and point.x() + control.width() <= root.width()
         assert 0 <= point.y() and point.y() + control.height() <= root.height()
-    QMetaObject.invokeMethod(root.findChild(QObject, "advancedSettingsButton"), "click")
-    QTest.qWait(160)
-    QMetaObject.invokeMethod(root.findChild(QObject, "settingsOverviewBackButton"), "click")
-    QTest.qWait(160)
-    assert flick.property("contentY") == 0
+    root.findChild(QObject, "settingsBackButton").click()
+    QTest.qWait(100)
+    assert root.property("settingsCategory") == "voice"
     QMetaObject.invokeMethod(root.findChild(QObject, "settingsApplyButton"), "click")
     QTest.qWait(150)
     assert not dialog.property("visible")
@@ -230,7 +227,7 @@ def test_grouped_setting_changes_only_the_selected_preference(inline_ui):
 
     controller, bridge, _, root, _ = inline_ui
     root.show()
-    QMetaObject.invokeMethod(root.findChild(QObject, "runtimeSettingsDialog"), "open")
+    root.openCategory("voice", "")
     QTest.qWait(150)
     before = {key: controller._settings.value(key) for key in controller._settings.allKeys()}
     bindings = controller.gestureBindings
@@ -245,4 +242,4 @@ def test_grouped_setting_changes_only_the_selected_preference(inline_ui):
     assert {key for key in before.keys() | after.keys() if before.get(key) != after.get(key)} == {"input/historyActionMode"}
     assert controller.gestureBindings == bindings
     assert controller.inlineInput.status == phase
-    QMetaObject.invokeMethod(root.findChild(QObject, "runtimeSettingsDialog"), "close")
+    root.openWork(root.property("currentPage"))

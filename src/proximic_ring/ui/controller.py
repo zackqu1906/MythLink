@@ -78,7 +78,8 @@ from ..voice.interaction_associations import (
 )
 from ..voice.modification_dataset import ModificationDatasetCollector
 from ..runtime_paths import app_data_root, is_frozen, resource_root
-from ..text_processing.service_profiles import load_service, select_service
+from ..text_processing.service_profiles import (editable_service_profiles, load_service, select_service,
+                                                update_inactive_service)
 from ..text_processing.model import (TEXT_MODE_POLISH, ROUTED_EDIT_HYBRID, ROUTED_EDIT_ORIGINAL,
     LLM_PROVIDER_BAILIAN,
     ROUTED_EDIT_VARIANT_LABELS, selectable_routed_edit_variant)
@@ -336,6 +337,9 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
     historyActionMessageChanged = Signal()
     playingVoiceChanged = Signal()
     interactionChanged = Signal()
+    desktopVoiceBegan = Signal(int)
+    desktopVoiceWritten = Signal(int, str, bool)
+    voiceGuideResetRequested = Signal()
     logChanged = Signal()
     settingsChanged = Signal()
     voiceHudAppearanceChanged = Signal()
@@ -1370,6 +1374,11 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
         self._suspend_recognition_for_interaction()
         inline = self._inline_input
         source, retry = inline._edit_request_sources.pop(key, (key[2], False))
+        guide = getattr(self, "firstUseVoiceGuide", None)
+        error = guide.edit_request_error(key, instruction) if guide else ""
+        if error:
+            inline.apply_edit(key, "", error)
+            return
         session_id = inline._utterance_sessions.get(source, inline._session_id)
         if retry:
             from .voice.edit_replay import replay_context
@@ -2661,7 +2670,7 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
 
     @Property(bool, notify=automaticPolishChanged)
     def automaticPolish(self):
-        return self._inline_input.automatic_polish
+        return self._inline_input.configured_automatic_polish
 
     @automaticPolish.setter
     def automaticPolish(self, enabled):
@@ -3606,6 +3615,35 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
         self._llm_api_key_env = profile.api_key_env
         self._llm_api_key = profile.api_key
 
+    @Property("QVariantMap", notify=settingsChanged)
+    def textServiceProfiles(self):
+        return editable_service_profiles(self._settings, self._llm_settings())
+
+    @Slot(str, str, str)
+    def saveTextServiceField(self, provider, field, value):
+        active_fields = {"model": "llmModel", "baseUrl": "llmBaseUrl", "apiKey": "llmApiKey"}
+        if field not in active_fields or provider not in {"bailian", "volcengine", "openai"}:
+            return
+        if provider == self._llm_provider:
+            setattr(self, active_fields[field], value.strip())
+        else:
+            update_inactive_service(self._settings, provider, field, value)
+            self.settingsChanged.emit()
+
+    @Property(str, notify=settingsChanged)
+    def bailianSpeechModel(self):
+        if self._asr_backend == "bailian":
+            return self._asr_model
+        return str(self._settings.value("asr/models/bailian", _ASR_DEFAULT_MODELS["bailian"]))
+
+    @bailianSpeechModel.setter
+    def bailianSpeechModel(self, value):
+        if self._asr_backend == "bailian":
+            self.asrModel = value
+        else:
+            self._settings.setValue("asr/models/bailian", value)
+            self.settingsChanged.emit()
+
     @Property(str, notify=settingsChanged)
     def lastOnlineLlmProvider(self) -> str:
         return str(self._settings.value("llm/lastOnlineProvider", LLM_PROVIDER_BAILIAN))
@@ -4170,7 +4208,12 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
         if normalized <= 0:
             return
         self._latest_asr_session_id = normalized
-        self._session_routing_modes.setdefault(normalized, self._current_voice_routing_mode())
+        routing = self._current_voice_routing_mode()
+        guide = getattr(self, "firstUseVoiceGuide", None)
+        if (guide and not self._inline_enabled() and self._utterance_active and self._speech_start_target is not None
+                and guide.guiding_desktop()):
+            routing = INPUT_ROUTING_ROUTED_EDIT
+        self._session_routing_modes.setdefault(normalized, routing)
         self._session_input_modes.setdefault(normalized, INPUT_MODE_DICTATION
             if self._session_routing_modes[normalized] == INPUT_ROUTING_ROUTED_EDIT else self._input_mode)
         if self._inline_enabled() and self._desktop_output:
@@ -4179,6 +4222,8 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
                 self._cancelled_asr_session_ids.add(normalized)
             else:
                 self._inline_input.bind_session(normalized)
+        elif self._desktop_output and self._utterance_active and self._speech_start_target is not None:
+            self.desktopVoiceBegan.emit(normalized)
         self._diagnostic_session_started_at[normalized] = time.monotonic()
         while len(self._diagnostic_session_started_at) > 128:
             oldest_session = next(iter(self._diagnostic_session_started_at))
@@ -5278,7 +5323,8 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
                 except BaseException as exc:
                     self._append_log(f"ASR 时序证据保存失败：{exc}")
         if summary.startswith("[ASR] START"):
-            if self._touchpad.blocksVoice:
+            guide = getattr(self, "firstUseVoiceGuide", None)
+            if self._touchpad.blocksVoice or (guide and guide.awaiting_polish_here()):
                 # A start may already be queued when the stroke gate closes.
                 self._cancel_utterance_event.set()
                 self._ignore_asr_updates_until_next_start = True
@@ -7739,6 +7785,7 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
                 )
             except BaseException as exc:
                 self._append_log(f"成功应用状态保存失败：{exc}")
+        self.desktopVoiceWritten.emit(interaction.session_id, interaction.mode, bool(interaction.applied_text.strip()))
         self.transcriptChanged.emit()
         self.interactionChanged.emit()
         if not is_mode_switch:

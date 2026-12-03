@@ -14,19 +14,18 @@ ScrollView {
     property string section: "stroke"
     readonly property bool writingSection: touchpad.strokeSupported && section === "stroke"
     readonly property bool narrow: availableWidth < 600
-    readonly property real scrollGutter: scrollBar.implicitWidth + 8
     signal homeRequested()
     FigmaTheme { id: theme }
     clip: true
+    rightPadding: scrollBar.implicitWidth
     contentWidth: availableWidth
     contentHeight: viewport.contentHeight
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-    ScrollBar.vertical: ScrollBar {
+    ScrollBar.vertical: SettingsScrollBar {
         id: scrollBar
         objectName: "touchpadScrollBar"
         parent: page
         anchors { top: page.top; right: page.right; bottom: page.bottom }
-        policy: ScrollBar.AsNeeded
     }
     contentItem: Flickable {
         id: viewport
@@ -38,8 +37,7 @@ ScrollView {
         contentHeight: content.implicitHeight + 24
         Column {
             id: content
-            // Leave a gutter so the overlay scrollbar never covers cards or buttons.
-            width: Math.max(0, viewport.width - page.scrollGutter)
+            width: viewport.width
             spacing: 24
             Rectangle {
                 width: parent.width; height: statusContent.implicitHeight + 32

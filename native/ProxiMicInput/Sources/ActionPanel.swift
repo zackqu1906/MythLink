@@ -229,7 +229,7 @@ final class ActionPanel: NSObject {
     func applyPresentation(_ presentation: ActionPanelPresentation) {
         status.stringValue = presentation.title
         status.setAccessibilityLabel(presentation.title)
-        status.toolTip = presentation.detail ?? presentation.title
+        status.setAccessibilityHelp(presentation.detail)
         status.textColor = VoiceHudStyle.text
         statusSymbol.image = presentation.isError ? VoiceHudAssets.image("status-error") : nil
         statusSymbol.isHidden = !presentation.isError

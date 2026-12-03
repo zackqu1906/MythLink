@@ -14,7 +14,6 @@ PreferenceSection {
         visible: pane.mac
         Layout.fillWidth: true; title: "应用权限"; description: "蓝牙、麦克风、辅助功能与屏幕录制的授权状态。"
         SettingsStatusAction {
-            preferenceStyle: true
             statusObjectName: "systemAuthorizationStatus"
             statusText: pane.permissions.authorizationStatusText
             statusReady: pane.permissions.allPermissionsGranted
@@ -27,7 +26,6 @@ PreferenceSection {
         visible: pane.mac
         Layout.fillWidth: true; title: "蓝牙"; description: "用于连接 Ring。"
         SettingsStatusAction {
-            preferenceStyle: true
             statusObjectName: "settingsBluetoothStatus"
             statusText: pane.permissions.bluetoothStatusText; statusReady: pane.permissions.bluetoothGranted
             buttonObjectName: "settingsBluetoothButton"; text: "系统设置"
@@ -38,7 +36,6 @@ PreferenceSection {
         visible: pane.mac
         Layout.fillWidth: true; title: "麦克风"; description: "用于电脑麦克风收音与录音测试。"
         SettingsStatusAction {
-            preferenceStyle: true
             statusObjectName: "settingsMicrophoneStatus"
             statusText: pane.permissions.microphoneStatusText; statusReady: pane.permissions.microphoneGranted
             buttonObjectName: "settingsMicrophoneButton"; text: "系统设置"
@@ -51,7 +48,6 @@ PreferenceSection {
         descriptionObjectName: "settingsAccessibilityHint"
         description: pane.permissions.accessibilityWarningText || "用于语音编辑、手势与按键控制。"
         SettingsStatusAction {
-            preferenceStyle: true
             statusObjectName: "settingsAccessibilityStatus"
             statusText: pane.permissions.accessibilityStatusText; statusReady: pane.permissions.accessibilityGranted
             buttonObjectName: "settingsAccessibilityButton"; text: "系统设置"
@@ -65,7 +61,6 @@ PreferenceSection {
         descriptionObjectName: "screenRecordingPermissionHint"
         description: pane.permissions.screenRecordingMessage || "用于显示窗口实时预览。"
         SettingsStatusAction {
-            preferenceStyle: true
             statusObjectName: "screenRecordingPermissionStatus"
             statusText: pane.permissions.screenRecordingStatusText; statusReady: pane.permissions.screenRecordingGranted
             buttonObjectName: "openScreenRecordingPermissionsButton"; text: "系统设置"
@@ -82,7 +77,6 @@ PreferenceSection {
         description: pane.input.inputMethodVersion.detail
             + (!needsInputSettings && pane.input.installationMessage.length ? "\n" + pane.input.installationMessage : "")
         SettingsStatusAction {
-            preferenceStyle: true
             statusObjectName: "inputMethodVersionStatus"
             statusText: pane.input.installing ? "更新中…" : pane.input.inputMethodVersion.text
             statusReady: !pane.input.installing && pane.input.inputMethodVersion.current
@@ -114,7 +108,6 @@ PreferenceSection {
         Layout.fillWidth: true; title: "自动锁屏组件"
         description: "用于离开锁屏与手势解锁；重新授权会暂停自动锁屏。"
         SettingsStatusAction {
-            preferenceStyle: true
             statusObjectName: "proximityPermissionStatus"
             statusText: pane.controller.proximity.permissionReady ? "已开启" : pane.controller.proximity.passwordStatusChecked ? "未开启" : "待确认"
             statusReady: pane.controller.proximity.permissionReady

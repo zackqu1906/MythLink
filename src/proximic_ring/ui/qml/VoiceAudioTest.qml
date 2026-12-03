@@ -10,7 +10,8 @@ Rectangle {
     readonly property string statusText: practice.recording ? (practice.level > 0.012 ? "正在接收声音" : "等待声音，请对着麦克风说话")
           : practice.audioTestPassed ? "已收到声音，收音可用" : attempted ? practice.message : "点击测试，查看实时声音波形"
     readonly property color statusColor: practice.audioTestPassed && !practice.recording ? theme.success : theme.muted
-    implicitHeight: compact ? 40 : contents.implicitHeight + 24; implicitWidth: 260
+    implicitHeight: compact ? 40 : contents.implicitHeight + 24
+    implicitWidth: compact ? contents.implicitWidth + 16 : 260
     radius: 8; color: theme.sidebar
     FigmaTheme { id: theme }
     GridLayout {
@@ -32,7 +33,6 @@ Rectangle {
         FigmaAction {
             objectName: "voiceAudioTestButton"
             Layout.row: 0; Layout.column: meter.compact ? 2 : 3
-            Layout.fillWidth: meter.compact
             implicitHeight: meter.compact ? 24 : 28; quiet: !meter.compact
             leftPadding: meter.compact ? 8 : 16; rightPadding: leftPadding
             text: meter.practice.recording && meter.practice.mode === "audio" ? "停止" : "测试"

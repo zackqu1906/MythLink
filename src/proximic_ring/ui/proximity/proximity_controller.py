@@ -54,6 +54,7 @@ class ProximityController(QObject):
         saved_gesture = settings.value("proximity/unlockGesture", "snap")
         self._unlock_gesture = (saved_gesture if isinstance(saved_gesture, str)
                                 and saved_gesture in GESTURE_LABELS else "snap")
+        self._lock_message = str(settings.value("proximity/lockScreenMessage", "") or "")
         self._unlock_gesture_revision = 0
         self._factory = process_factory
         self._process = None
@@ -232,7 +233,18 @@ class ProximityController(QObject):
     def unlockGestureLabel(self): return GESTURE_LABELS[self._unlock_gesture]
 
     @Property(str, notify=changed)
-    def lockScreenMessage(self): return f"Ring 已连接且手势解锁功能开启时，可{self.unlockGestureLabel}解锁"
+    def lockScreenMessage(self):
+        return self._lock_message or f"Ring 已连接且手势解锁功能开启时，可{self.unlockGestureLabel}解锁"
+
+    @Slot(str)
+    def setLockScreenMessage(self, value):
+        value = value.strip()
+        if value == self.lockScreenMessage:
+            return
+        self._lock_message = value
+        self._settings.setValue("proximity/lockScreenMessage", value)
+        self._lock_screen_message_status = ""
+        self.changed.emit()
 
     @Property(str, notify=changed)
     def lockScreenMessageStatus(self): return self._lock_screen_message_status

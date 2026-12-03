@@ -105,7 +105,6 @@ Rectangle {
             id: moreButton
             objectName: "voiceHistoryMoreButton"
             asset: "more"; hint: "更多记录操作"; filled: true
-            menuOpen: recordMenu.visible
             onClicked: recordMenu.open()
             UiMenu {
                 id: recordMenu
@@ -271,9 +270,6 @@ Rectangle {
                 text: row.recordTime
                 color: theme.muted; font.family: theme.family; font.pixelSize: theme.detailSize
                 lineHeight: theme.detailLineHeight; lineHeightMode: Text.FixedHeight
-                HoverHandler { id: timeHover }
-                ToolTip.visible: timeHover.hovered
-                ToolTip.text: row.entry.displayTime || ""
             }
             Label {
                 objectName: "voiceHistoryModeLabel"

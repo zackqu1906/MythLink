@@ -1,13 +1,13 @@
 import pytest
 from PySide6.QtCore import QObject, QMetaObject, QPointF, Qt
-from PySide6.QtTest import QTest, QSignalSpy
+from PySide6.QtTest import QTest
 
 from test_inline_ui import inline_ui
 from test_ui_figma_redesign import click, visual_child
 
 
 def click_in_settings(root, name):
-    item = root.findChild(QObject, name)
+    item = visual_child(root.contentItem(), name) or root.findChild(QObject, name)
     scroll = root.findChild(QObject, "runtimeSettingsScroll")
     flick = scroll.property("contentItem")
     y = item.mapToItem(scroll, QPointF()).y()
@@ -23,10 +23,9 @@ def test_closing_log_preserves_settings_and_scroll(inline_ui, closing):
     _, _, _, root, _ = inline_ui
     root.resize(940, 700)
     root.show()
-    click(root, "runtimeSettingsButton")
+    root.openCategory("records", "")
     QTest.qWait(160)
     settings = root.findChild(QObject, "runtimeSettingsDialog")
-    hidden = QSignalSpy(settings.aboutToHide)
     click_in_settings(root, "runtimeLogButton")
     QTest.qWait(180)
     flick = root.findChild(QObject, "runtimeSettingsScroll").property("contentItem")
@@ -41,7 +40,7 @@ def test_closing_log_preserves_settings_and_scroll(inline_ui, closing):
         click(root, "runtimeLogFooterCloseButton")
     QTest.qWait(160)
     assert not dialog.property("visible")
-    assert settings.property("opened") and hidden.count() == 0
+    assert settings.isVisible() and root.property("settingsCategory") == "records"
     assert flick.property("contentY") == scroll_y
 
 
@@ -67,30 +66,26 @@ def test_themed_picker_fresh_choice_icons_folder_and_cancel(inline_ui, monkeypat
     before = list(bridge.messages)
     root.resize(*size); root.show()
     root.setProperty("topPadding", 28)  # macOS traffic-light safe area.
-    click(root, "runtimeSettingsButton"); QTest.qWait(160)
-    click_in_settings(root, "exportGestureHistoryButton")
+    root.openCategory("records", ""); QTest.qWait(160)
+    click_in_settings(root, "exportVoiceHistoryButton")
+    QTest.qWait(50)
+    click(root, "exportKindGesture")
     wait_discovered(selection); QTest.qWait(180)
     assert selection.kind == "gesture"
     assert selection.selectedKeys == [] and not selection.canExport
     assert selection.directory.endswith("Downloads")
-    # All three entry points are in the same section with equal button geometry.
-    section = root.findChild(QObject, "recordsAndExportsSection")
-    buttons = [section.findChild(QObject, name) for name in
-               ("exportVoiceHistoryButton", "exportGestureHistoryButton", "settingsExportDiagnosticLogButton")]
-    assert all(buttons) and len({(b.width(), b.height()) for b in buttons}) == 1
-    dialog = root.findChild(QObject, "exportApplicationDialog")
+    assert root.property("settingsCategory") == "export"
+    assert not root.findChild(QObject, "exportApplicationDialog").property("opened")
     icon = visual_child(root.contentItem(), "exportApplicationIcon_0")
     assert icon and icon.property("bundle")
     native = icon.findChild(QObject, "nativeApplicationIcon")
     assert native.property("source").toString().startswith("image://applicationicons/")
     listing = root.findChild(QObject, "exportApplicationList")
     assert listing.height() >= 56
-    assert dialog.property("height") <= root.height() - 48
     for name in ("chooseExportFolderButton", "confirmExportButton", "exportRange_all"):
         button = visual_child(root.contentItem(), name)
         point = button.mapToScene(QPointF()).y()
-        background = dialog.property("background")
-        bottom = background.mapToScene(QPointF()).y() + background.height()
+        bottom = root.height()
         assert 0 <= point < point + button.height() <= bottom - 12
     destination = tmp_path / "chosen-folder"
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(destination))
@@ -120,9 +115,11 @@ def test_themed_picker_fresh_choice_icons_folder_and_cancel(inline_ui, monkeypat
     click(root, "cancelExportButton"); QTest.qWait(120)
     assert not controller.gestureHistory.busy and not controller.gestureHistory.error
     assert not destination.exists()
-    assert root.findChild(QObject, "runtimeSettingsDialog").property("opened")
+    assert root.property("settingsCategory") == "records"
     # Reopening resets the application selection and the default folder.
-    click_in_settings(root, "exportGestureHistoryButton")
+    click_in_settings(root, "exportVoiceHistoryButton")
+    QTest.qWait(50)
+    click(root, "exportKindGesture")
     wait_discovered(selection); QTest.qWait(150)
     assert selection.selectedKeys == [] and not selection.canExport
     assert selection.directory.endswith("Downloads")
@@ -140,7 +137,7 @@ def test_themed_picker_fresh_choice_icons_folder_and_cancel(inline_ui, monkeypat
         records = [json.loads(line) for line in archive.read("records.jsonl").splitlines()]
         assert len(records) == 1
     QTest.qWait(150)
-    assert root.findChild(QObject, "runtimeSettingsDialog").property("opened")
+    assert root.property("settingsCategory") == "records"
     assert bridge.messages == before
 
 
@@ -163,7 +160,11 @@ def test_cancelled_discovery_cannot_fill_a_new_dialog(inline_ui, monkeypatch):
     controller.diagnosticExport.export("today")
     assert selection.kind == "diagnostic" and not selection.loading
     release.set()
-    QTest.qWait(250)
+    dialog = root.findChild(QObject, "exportApplicationDialog")
+    for _ in range(60):
+        QTest.qWait(20)
+        if dialog.property("opened"):
+            break
     assert selection.applications == [] and selection.canExport
     assert root.findChild(QObject, "exportApplicationDialog").property("opened")
     QTest.keyClick(root, Qt.Key_Escape); QTest.qWait(160)
@@ -173,7 +174,7 @@ def test_cancelled_discovery_cannot_fill_a_new_dialog(inline_ui, monkeypatch):
 def test_grouped_view_entries_and_nested_gesture_export(inline_ui):
     controller, _, _, root, _ = inline_ui
     root.resize(940, 700); root.show()
-    click(root, "runtimeSettingsButton"); QTest.qWait(160)
+    root.openCategory("records", ""); QTest.qWait(160)
     section = root.findChild(QObject, "recordsAndExportsSection")
     scroll = root.findChild(QObject, "runtimeSettingsScroll")
     flick = scroll.property("contentItem")
@@ -188,8 +189,11 @@ def test_grouped_view_entries_and_nested_gesture_export(inline_ui):
     assert not controller.exportSelection.canExport  # Empty history cannot export.
     click(root, "cancelExportButton"); QTest.qWait(160)
     settings = root.findChild(QObject, "runtimeSettingsDialog")
-    assert gesture.property("opened") and settings.property("opened")
+    assert not gesture.property("opened") and settings.isVisible()
+    assert root.property("settingsCategory") == "records"
+    click_in_settings(root, "viewGestureHistoryButton")
+    QTest.qWait(150)
     QTest.keyClick(root, Qt.Key_Escape); QTest.qWait(160)
-    assert not gesture.property("visible") and settings.property("opened")
-    click_in_settings(root, "viewVoiceHistoryButton"); QTest.qWait(160)
+    assert not gesture.property("visible") and settings.isVisible()
+    root.openWork(4)
     assert root.property("currentPage") == 4 and not settings.property("visible")

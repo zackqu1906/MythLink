@@ -11,7 +11,7 @@ Item {
     property bool linked: false
     default property alias controls: controlSlot.data
     FigmaTheme { id: theme }
-    implicitWidth: 780
+    implicitWidth: 420
     implicitHeight: Math.max(copy.implicitHeight, controlSlot.implicitHeight)
     Column {
         id: copy
@@ -20,15 +20,15 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         spacing: 4
         Label {
-            width: parent.width; height: row.linked ? 24 : 28
-            text: row.title; color: theme.text; font.pixelSize: row.linked ? 16 : 18; font.weight: Font.Medium
+            width: parent.width; height: 22
+            text: row.title; color: theme.text; font.pixelSize: theme.bodySize; font.weight: Font.Medium
             textFormat: Text.PlainText; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter
         }
         Label {
             objectName: row.descriptionObjectName
             width: parent.width; height: Math.max(implicitHeight, row.metadata ? 40 : 24)
-            text: row.description; color: theme.muted; font.pixelSize: row.metadata ? 14 : 16
-            lineHeightMode: Text.FixedHeight; lineHeight: row.metadata ? 22 : 24
+            text: row.description; color: theme.muted; font.pixelSize: theme.captionSize
+            lineHeightMode: Text.FixedHeight; lineHeight: 18
             wrapMode: Text.Wrap; textFormat: Text.PlainText
         }
     }

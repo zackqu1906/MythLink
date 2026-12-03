@@ -6,14 +6,10 @@ FigmaAction {
     property string asset: "more"
     property string hint: ""
     property bool filled: false
-    property bool menuOpen: false
     quiet: true
     implicitWidth: 24; implicitHeight: 24
     leftPadding: 0; rightPadding: 0; topPadding: 0; bottomPadding: 0
     Accessible.name: hint
-    ToolTip.visible: (enabled && hovered) && !pressed && !menuOpen
-    ToolTip.delay: 500
-    ToolTip.text: hint
     background: Rectangle {
         radius: 4
         color: control.down ? "#D9DFF9" : (control.enabled && control.hovered) ? "#F6F7FD" : control.filled ? "#EDEEF6" : "transparent"

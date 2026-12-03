@@ -6,117 +6,134 @@ ColumnLayout {
     id: pane
     required property var controller
     required property var host
-    property bool showAdvanced: false
+    readonly property alias messageSection: messageGroup
     readonly property bool hasCalibration: controller.savedCalibration.baseline !== undefined
     spacing: 18
     FigmaTheme { id: theme }
-    onVisibleChanged: {
-        if (visible) controller.refresh()
-        else showAdvanced = false
-    }
+    onVisibleChanged: if (visible && controller) controller.refresh()
 
-    Rectangle {
-        Layout.fillWidth: true
-        implicitHeight: statusContent.implicitHeight + 40
-        radius: 14; color: "#EDF1FF"; border.color: "#DCE3FC"
-        ColumnLayout {
-            id: statusContent
-            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 20 }
-            spacing: 14
-            FigmaFormRow {
-                title: "离开锁屏，手势解锁"
-                description: "戴着戒指离开后自动锁屏。快捷键、菜单或系统空闲锁屏后，也可使用所选手势解锁，无需先离开再返回。"
+    FigmaFormGroup {
+        title: "桌前学习与采样"
+        description: "选择哪些操作可以用于采集桌前信号，减轻长期漂移的影响。"
+        FigmaFormRow {
+            title: "根据操作更新基线"
+            description: "开启后，采集所选操作后 3 秒内的信号，最近 120 秒内至少 5 个有效读数、采样跨度至少 2 秒后取中位数更新。键鼠、手势和语音使用相同规则，不限制新旧基线的差值。"
+            controlWidth: 48
+            FigmaSwitch {
+                objectName: "proximityBaseline_enabled"
+                Layout.alignment: Qt.AlignRight
+                Accessible.name: "根据操作更新基线"
+                checked: pane.controller.baselineOptions.enabled
+                enabled: !pane.controller.busy
+                onClicked: {
+                    pane.controller.setBaselineOption("enabled", checked)
+                    checked = Qt.binding(function() { return pane.controller.baselineOptions.enabled })
+                }
+            }
+        }
+        Repeater {
+            model: [
+                { key: "keyboardMouse", title: "键盘和鼠标操作", description: "系统检测到的按键、移动、点击或滚动。" },
+                { key: "gestures", title: "戒指手势操作", description: "当前戒指的有效手势。" },
+                { key: "voice", title: "语音输入", description: "本应用新识别到的语音文字。" }
+            ]
+            delegate: FigmaFormRow {
+                required property var modelData
+                title: modelData.title
+                description: modelData.description
                 controlWidth: 48
                 FigmaSwitch {
-                    objectName: "proximityEnabled"
+                    objectName: "proximityBaseline_" + modelData.key
                     Layout.alignment: Qt.AlignRight
-                    Accessible.name: "离开锁屏，手势解锁"
-                    checked: pane.controller.enabled
-                    enabled: pane.host.connected && !pane.host.busy
-                             && !pane.host.scanBusy && !pane.controller.busy
+                    Accessible.name: modelData.title + "用于更新基线"
+                    checked: pane.controller.baselineOptions[modelData.key]
+                    enabled: pane.controller.baselineOptions.enabled && !pane.controller.busy
                     onClicked: {
-                        pane.controller.enabled = checked
-                        // An unmet prerequisite can reject enabling; show the actual state.
-                        checked = Qt.binding(function() { return pane.controller.enabled })
+                        pane.controller.setBaselineOption(modelData.key, checked)
+                        checked = Qt.binding(function() { return pane.controller.baselineOptions[modelData.key] })
                     }
                 }
             }
-            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: theme.line }
-            RowLayout {
-                Layout.fillWidth: true; spacing: 8
-                UiIcon { symbol: "bluetooth"; Layout.preferredWidth: 18; Layout.preferredHeight: 18 }
-                Label {
-                    objectName: "proximityDeviceName"
-                    Layout.fillWidth: true
-                    text: pane.controller.deviceName
-                    color: theme.text; font.pixelSize: 13; wrapMode: Text.Wrap
-                }
-                Label {
-                    objectName: "proximityStatus"
-                    Layout.maximumWidth: statusContent.width * 0.55
-                    text: pane.controller.status
-                    color: pane.controller.error ? "#BB4255" : pane.controller.enabled ? theme.success : theme.muted
-                    font.pixelSize: 12; wrapMode: Text.Wrap
-                }
-            }
-            Label {
-                objectName: "proximityError"
-                Layout.fillWidth: true
-                visible: text.length > 0
-                text: pane.controller.error
-                color: "#BB4255"; font.pixelSize: 13; wrapMode: Text.Wrap
-            }
-            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: theme.line }
-            ProximitySignalStatus { Layout.fillWidth: true; controller: pane.controller }
+        }
+        Label {
+            objectName: "proximityBaselineProgress"
+            Layout.fillWidth: true
+            text: !pane.controller.baselineOptions.enabled ? "已关闭自动更新，保留当前基线。"
+                : !pane.controller.baselineOptions.keyboardMouse && !pane.controller.baselineOptions.gestures && !pane.controller.baselineOptions.voice
+                    ? "请至少开启一种操作来源。"
+                : !pane.controller.enabled ? "开启离开锁屏后开始自动采样；请先完成一次手动校准。"
+                : "本轮有效读数：" + (pane.controller.learnedThresholds.activity_calibration_samples || 0)
+                    + " / 5。更新时调整靠近门槛（基线 − 6 dB），并保存到当前戒指。"
+            color: theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
         }
     }
 
     FigmaFormGroup {
-        title: "开始使用"
-        description: "使用首页连接的戒指，完成以下设置后开启上方功能。"
+        objectName: "proximityAdvancedSettings"
+        title: "距离检测"
         FigmaFormRow {
-            title: "1. 校准戒指"
-            descriptionObjectName: "proximitySavedCalibration"
-            description: "戴好戒指，坐在电脑前保持正常使用姿势，采集 10 秒。"
-                + (pane.hasCalibration ? "\n已保存校准，重连和重启后仍可使用。" : "\n当前戒指尚未校准。")
-            FigmaAction {
-                objectName: "proximityCalibrate"
-                Layout.alignment: Qt.AlignRight
-                text: pane.controller.calibrating ? "正在校准…" : pane.hasCalibration ? "重新校准（10 秒）" : "开始 10 秒校准"
-                primary: !pane.hasCalibration
-                enabled: pane.host.connected && !pane.host.busy
-                         && !pane.host.scanBusy && !pane.controller.busy
-                onClicked: pane.controller.startCalibration()
-            }
-            FigmaAction {
-                objectName: "proximityCancelCalibration"
-                Layout.alignment: Qt.AlignRight
-                text: "取消校准"
-                visible: pane.controller.calibrating
-                onClicked: pane.controller.cancelCalibration()
-            }
-        }
-        ColumnLayout {
-            Layout.fillWidth: true; spacing: 8
-            visible: pane.controller.calibrating || pane.controller.calibrationStatus.length > 0
-            ProgressBar {
-                objectName: "proximityCalibrationProgress"
-                Layout.fillWidth: true
-                visible: pane.controller.calibrating
-                from: 0; to: 10; value: pane.controller.calibrationElapsed
-            }
+            title: "当前信号"
+            description: "信号强度会受遮挡影响，不能精确测距。"
             Label {
-                objectName: "proximityCalibrationStatus"
-                Layout.fillWidth: true
-                text: pane.controller.calibrating
-                    ? (pane.controller.calibrationElapsed === 0 ? "正在连接戒指…" : Number(pane.controller.calibrationElapsed).toFixed(1) + " / 10 秒，请保持正常坐姿。")
-                      + (pane.controller.enabled ? "\n校准期间暂停距离监测，结束后自动恢复。" : "")
-                    : pane.controller.calibrationStatus
-                color: theme.muted; font.pixelSize: 13; wrapMode: Text.Wrap
+                objectName: "proximitySignal"
+                Layout.alignment: Qt.AlignRight
+                text: pane.controller.rssi === "—" ? "暂无信号" : pane.controller.rssi + " dBm"
+                color: theme.text; font.pixelSize: 14
             }
         }
         FigmaFormRow {
-            title: "2. 解锁密码"
+            title: "已保存的校准"
+            description: "手动校准或自动采样完成后更新，同一枚戒指重连时沿用。"
+            Label {
+                objectName: "proximityCalibrationDetails"
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignRight
+                text: !pane.hasCalibration ? "尚未校准"
+                    : "基线 " + Number(pane.controller.savedCalibration.baseline).toFixed(1) + " dBm"
+                      + "\n靠近阈值 ≥ " + Number(pane.controller.savedCalibration.baseline - 6).toFixed(1) + " dBm"
+                      + "\n" + pane.controller.savedCalibration.samples.length + " 个样本"
+                color: theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
+            }
+        }
+        ProximitySignalStatus {
+            visible: pane.controller.enabled; Layout.fillWidth: true
+            namePrefix: "proximityAdvanced"; controller: pane.controller
+        }
+        Label {
+            Layout.fillWidth: true
+            text: "开启功能后，快捷键、菜单、系统空闲和远离锁屏均支持手势解锁。同一枚戒指的手势连接就绪后即可使用，无需先离开再返回。锁屏后，识别到走路、窗口最后 4 秒的信号呈上升趋势并达到靠近门槛时，屏幕会亮起一次。解锁仍需使用所选手势。\n\n开启期间保持后台监测，屏幕可以熄灭。合盖或手动睡眠后需先唤醒；重启、注销或切换用户后仍需先使用系统方式登录。完全退出应用后，锁屏与解锁功能停止。"
+            color: theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
+        }
+    }
+    Label {
+        Layout.fillWidth: true
+        text: "功能开启后也支持手动锁屏的手势解锁。持有已连接戒指的人可触发解锁，请妥善保管戒指。"
+        color: theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
+    }
+    FigmaFormGroup {
+        objectName: "unlockAuthorization"; title: "解锁授权"
+        FigmaFormRow {
+            title: "权限检查"; description: "检查自动锁屏组件的系统授权。"
+            SettingsStatusAction {
+                statusText: pane.controller.permissionReady ? "已授权" : "待授权"
+                statusReady: pane.controller.permissionReady
+                text: "请求权限"; buttonEnabled: !pane.controller.busy
+                onClicked: pane.controller.requestPermissions()
+            }
+        }
+        FigmaFormRow {
+            title: "授权排查"
+            description: "如授权未生效，核对系统中是否允许“Mythlink 距离锁屏”或对应启动应用；更新后可能需要重新授权。"
+            FigmaAction {
+                objectName: "proximityRevealComponent"
+                Layout.alignment: Qt.AlignRight
+                text: "查看组件位置"
+                onClicked: pane.controller.revealComponent()
+            }
+        }
+
+        FigmaFormRow {
+            title: "解锁密码"
             descriptionObjectName: "proximityPasswordStatus"
             description: !pane.controller.passwordStatusChecked ? "正在检查已保存的密码授权…"
                 : !pane.controller.passwordConfigured ? "通过系统安全输入框，设置这台 Mac 的登录密码。"
@@ -153,74 +170,25 @@ ColumnLayout {
             color: theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
         }
     }
-
     FigmaFormGroup {
-        title: "自动更新基线"
-        description: "选择哪些操作可以用于采集桌前信号，减轻长期漂移的影响。"
-        FigmaFormRow {
-            title: "根据操作更新基线"
-            description: "开启后，采集所选操作后 3 秒内的信号，最近 120 秒内至少 5 个有效读数、采样跨度至少 2 秒后取中位数更新。键鼠、手势和语音使用相同规则，不限制新旧基线的差值。"
-            controlWidth: 48
-            FigmaSwitch {
-                objectName: "proximityBaseline_enabled"
-                Layout.alignment: Qt.AlignRight
-                Accessible.name: "根据操作更新基线"
-                checked: pane.controller.baselineOptions.enabled
-                enabled: !pane.controller.busy
-                onClicked: {
-                    pane.controller.setBaselineOption("enabled", checked)
-                    checked = Qt.binding(function() { return pane.controller.baselineOptions.enabled })
-                }
-            }
-        }
-        Repeater {
-            model: [
-                { key: "keyboardMouse", title: "键盘和鼠标操作", description: "系统检测到的按键、移动、点击或滚动。" },
-                { key: "gestures", title: "戒指手势操作", description: "当前戒指的有效手势。" },
-                { key: "voice", title: "语音输入", description: "本应用新识别到的语音文字。" }
-            ]
-            delegate: FigmaFormRow {
-                required property var modelData
-                title: modelData.title
-                description: modelData.description
-                controlWidth: 48
-                FigmaSwitch {
-                    objectName: "proximityBaseline_" + modelData.key
-                    Layout.alignment: Qt.AlignRight
-                    Accessible.name: modelData.title + "用于更新基线"
-                    checked: pane.controller.baselineOptions[modelData.key]
-                    enabled: !pane.controller.busy
-                    onClicked: {
-                        pane.controller.setBaselineOption(modelData.key, checked)
-                        checked = Qt.binding(function() { return pane.controller.baselineOptions[modelData.key] })
-                    }
-                }
-            }
-        }
-        Label {
-            objectName: "proximityBaselineProgress"
-            Layout.fillWidth: true
-            text: !pane.controller.baselineOptions.enabled ? "已关闭自动更新，保留当前基线。"
-                : !pane.controller.baselineOptions.keyboardMouse && !pane.controller.baselineOptions.gestures && !pane.controller.baselineOptions.voice
-                    ? "请至少开启一种操作来源。"
-                : !pane.controller.enabled ? "开启离开锁屏后开始自动采样；请先完成一次手动校准。"
-                : "本轮有效读数：" + (pane.controller.learnedThresholds.activity_calibration_samples || 0)
-                    + " / 5。更新时调整靠近门槛（基线 − 6 dB），并保存到当前戒指。"
-            color: theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
-        }
-    }
-
-    FigmaFormGroup {
+        id: messageGroup
         title: "锁屏提示"
         description: "可选：在系统锁屏界面显示手势解锁的使用提示。"
         FigmaFormRow {
             title: "提示文字"
-            description: pane.controller.lockScreenMessage
+            description: "复制后可粘贴到 macOS 的锁屏留言中。"
+            controlWidth: Math.min(350, pane.width * 0.51)
+            FigmaTextField {
+                id: lockMessage
+                objectName: "lockScreenMessageEditor"; Layout.fillWidth: true
+                Accessible.name: "锁屏提示文字"; text: pane.controller.lockScreenMessage
+                onEditingFinished: pane.controller.setLockScreenMessage(text)
+            }
             FigmaAction {
                 objectName: "proximityCopyLockMessage"
                 Layout.alignment: Qt.AlignRight
                 text: "复制提示文字"
-                onClicked: pane.controller.copyLockScreenMessage()
+                onClicked: { pane.controller.setLockScreenMessage(lockMessage.text); pane.controller.copyLockScreenMessage() }
             }
             FigmaAction {
                 objectName: "proximityOpenLockSettings"
@@ -243,60 +211,5 @@ ColumnLayout {
         }
     }
 
-    FigmaAction {
-        objectName: "proximityAdvancedButton"
-        Layout.alignment: Qt.AlignRight
-        text: pane.showAdvanced ? "收起高级选项  ⌃" : "高级选项  ⌄"
-        onClicked: pane.showAdvanced = !pane.showAdvanced
-    }
-    FigmaFormGroup {
-        objectName: "proximityAdvancedSettings"
-        title: "距离检测"
-        visible: pane.showAdvanced
-        FigmaFormRow {
-            visible: pane.controller.enabled
-            title: "当前信号"
-            description: "信号强度会受遮挡影响，不能精确测距。"
-            Label {
-                objectName: "proximitySignal"
-                Layout.alignment: Qt.AlignRight
-                text: pane.controller.rssi === "—" ? "—" : pane.controller.rssi + " dBm"
-                color: theme.text; font.pixelSize: 14
-            }
-        }
-        FigmaFormRow {
-            title: "已保存的校准"
-            description: "手动校准或自动采样完成后更新，同一枚戒指重连时沿用。"
-            Label {
-                objectName: "proximityCalibrationDetails"
-                Layout.fillWidth: true
-                horizontalAlignment: Text.AlignRight
-                text: !pane.hasCalibration ? "尚未校准"
-                    : "基线 " + Number(pane.controller.savedCalibration.baseline).toFixed(1) + " dBm"
-                      + "\n靠近阈值 ≥ " + Number(pane.controller.savedCalibration.baseline - 6).toFixed(1) + " dBm"
-                      + "\n" + pane.controller.savedCalibration.samples.length + " 个样本"
-                color: theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
-            }
-        }
-        FigmaFormRow {
-            title: "授权排查"
-            description: "如授权未生效，核对系统中是否允许“Mythlink 距离锁屏”或对应启动应用；更新后可能需要重新授权。"
-            FigmaAction {
-                objectName: "proximityRevealComponent"
-                Layout.alignment: Qt.AlignRight
-                text: "查看组件位置"
-                onClicked: pane.controller.revealComponent()
-            }
-        }
-        Label {
-            Layout.fillWidth: true
-            text: "开启功能后，快捷键、菜单、系统空闲和远离锁屏均支持手势解锁。同一枚戒指的手势连接就绪后即可使用，无需先离开再返回。锁屏后，识别到走路、窗口最后 4 秒的信号呈上升趋势并达到靠近门槛时，屏幕会亮起一次。解锁仍需使用所选手势。\n\n开启期间保持后台监测，屏幕可以熄灭。合盖或手动睡眠后需先唤醒；重启、注销或切换用户后仍需先使用系统方式登录。完全退出应用后，锁屏与解锁功能停止。"
-            color: theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
-        }
-    }
-    Label {
-        Layout.fillWidth: true
-        text: "功能开启后也支持手动锁屏的手势解锁。持有已连接戒指的人可触发解锁，请妥善保管戒指。"
-        color: theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
-    }
+
 }

@@ -133,12 +133,10 @@ def test_real_qml_settings_entry_and_locked_actions(inline_ui, monkeypatch, tmp_
     c, _, _, root, _ = inline_ui
     root.resize(1100, 780)
     root.show()
-    # Exercise the composed settings page via its existing dialog.
+    # Exercise the firmware section in the shared settings workspace.
     dialog = root.findChild(QObject, 'runtimeSettingsDialog')
     assert dialog is not None
-    QMetaObject.invokeMethod(dialog, 'open')
-    QTest.qWait(200)
-    click(root, 'settingsFirmwareEntry')
+    root.openCategory('ring', '')
     QTest.qWait(200)
     assert root.findChild(QObject, 'startFirmwareUpdateButton').property('visible')
     assert root.findChild(QObject, 'bundledFirmwareVersion').property('text') == c.firmwareUpdate.bundledVersion

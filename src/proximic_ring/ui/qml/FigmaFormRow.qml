@@ -10,24 +10,30 @@ GridLayout {
     property color descriptionColor: theme.muted
     property bool descriptionWarning: false
     property bool preferenceStyle: false
-    property int controlWidth: preferenceStyle ? 220 : 216
+    property int controlWidth: 210
     default property alias controls: controlColumn.data
-    columns: width < 540 ? 1 : 2
+    columns: width < 435 ? 1 : 2
     columnSpacing: 24
     rowSpacing: 10
     Layout.fillWidth: true
-    Layout.leftMargin: preferenceStyle ? 16 : 0
-    Layout.rightMargin: preferenceStyle ? 16 : 0
+    Layout.leftMargin: 0
+    Layout.rightMargin: 0
     FigmaTheme { id: theme }
+    property Item divider: Rectangle {
+        parent: rowTitle; x: 0; y: -labels.y - 7; width: row.width; height: 1
+        visible: row.y > 15; color: theme.line; opacity: 0.65
+    }
     ColumnLayout {
+        id: labels
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         Layout.alignment: Qt.AlignVCenter
         spacing: 4
         Label {
+            id: rowTitle
             Layout.fillWidth: true
             text: row.title
-            font.pixelSize: row.preferenceStyle ? 18 : 16; font.weight: row.preferenceStyle ? Font.Medium : Font.Bold
+            font.pixelSize: theme.bodySize; font.weight: row.preferenceStyle ? Font.Medium : Font.Bold
             color: theme.text; wrapMode: Text.Wrap
         }
         UiNotice {
@@ -36,7 +42,7 @@ GridLayout {
             Layout.fillWidth: true
             visible: text.length > 0
             text: row.description
-            font.pixelSize: row.preferenceStyle ? 16 : 13; lineHeight: 1.15
+            font.pixelSize: theme.captionSize; lineHeight: 1.15
             color: warning ? theme.warning : row.descriptionColor; wrapMode: Text.Wrap
         }
     }

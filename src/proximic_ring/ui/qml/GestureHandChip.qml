@@ -27,7 +27,6 @@ Basic.Button {
     padding: 0; hoverEnabled: enabled
     topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
     Accessible.name: definition.title + (segmented ? (doubleTrigger ? "，双次" : "，单次") : "") + "，" + hint
-    ToolTip.visible: (enabled && hovered); ToolTip.delay: 450; ToolTip.text: hint
     function activateGesture() {
         if (voiceEditable && hasVoice && !dualMapping) mappingChosen(currentGesture, true)
         else gestureChosen(currentGesture)

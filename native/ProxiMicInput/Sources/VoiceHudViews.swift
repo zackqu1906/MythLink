@@ -54,8 +54,7 @@ final class VoiceHudHint: NSButton {
         isEnabled = available
         isHidden = !available
         let names = gestures.compactMap { VoiceHudBindings.names[$0] }.joined(separator: " 或 ")
-        toolTip = (names.isEmpty ? "未绑定手势" : names) + " · " + detail
-        setAccessibilityLabel(toolTip)
+        setAccessibilityLabel((names.isEmpty ? "未绑定手势" : names) + " · " + detail)
         needsDisplay = true
     }
 
@@ -63,7 +62,7 @@ final class VoiceHudHint: NSButton {
         let opacity: CGFloat = isEnabled ? 1 : 0.38
         NSColor.labelColor.withAlphaComponent(0.05).setFill()
         NSBezierPath(roundedRect: bounds, xRadius: 4 * uiScale, yRadius: 4 * uiScale).fill()
-        // Multiple alternatives stay bounded; the tooltip retains every mapping.
+        // Multiple alternatives stay bounded; the accessibility label retains every mapping.
         let gestureCell: CGFloat = (gestures.count > 1 ? 17 : 24) * uiScale
         let symbolsWidth = CGFloat(min(gestures.count, 2)) * gestureCell
         let caption = title as NSString

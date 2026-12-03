@@ -54,7 +54,14 @@ def test_home_statistics_scope_explanation_and_layout_preserve_voice(inline_ui, 
     assert item(root, "homeStatValue_inputCharacters").property("text") == "1200"
     assert item(root, "homeStatValue_voiceSeconds").property("text") == "2.1"
     assert item(root, "homeStatValue_completedOperations").property("text") == "2"
-    assert item(root, "homeStatHint_inputCharacters").property("text") == "较昨日 +1000 字"
+    device = item(root, "homeConnectionCard")
+    stats = item(root, "homeStatisticsPanel")
+    assert device.width() > stats.width() and stats.height() == device.height()
+    artwork = item(root, "homeRingArtwork")
+    center = artwork.mapToItem(device, QPointF(artwork.width() / 2, 0))
+    assert abs(center.x() - device.width() / 2) <= 1
+    value_color = item(root, "homeStatValue_completedOperations").property("color")
+    assert item(root, "homeStat_inputCharacters").property("hint") == "较昨日 +1000 字"
     shots = Path(os.environ.get("MYTHLINK_SCREENSHOT_DIR", str(tmp_path)))
     shots.mkdir(parents=True, exist_ok=True)
     assert root.grabWindow().save(str(shots / f"home-statistics-{size[0]}.png"))
@@ -64,6 +71,7 @@ def test_home_statistics_scope_explanation_and_layout_preserve_voice(inline_ui, 
         assert origin.x() >= root.property("sidebarWidth")
         assert origin.x() + card.width() <= root.width()
         value = item(root, "homeStatValue_" + key)
+        assert value.property("color") == value_color
         local = value.mapToItem(card, QPointF())
         assert local.x() >= 0 and local.x() + value.width() <= card.width()
     click(root, "homeStatsAll")

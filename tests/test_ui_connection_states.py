@@ -141,8 +141,11 @@ def test_cancel_retry_late_callbacks_and_connected_preparation(inline_ui, runtim
         assert c.connectionState == "cancelling" and not c.connected
         root.setProperty("currentPage", 2)
         QTest.qWait(30)
-        header = root.findChild(QObject, "headerConnectionStatus")
-        assert header.property("text") == "取消中" and not header.property("truncated")
+        header = root.findChild(QObject, "headerDeviceEntry")
+        assert header.isVisible() and header.property("text").endswith("取消中")
+        header_label = next(child for child in header.property("contentItem").childItems()
+                            if child.property("text") == header.property("text"))
+        assert not header_label.property("truncated")
         root.setProperty("currentPage", 0)
         shot(root, tmp_path, "cancelling", size)
         first.error = "Timed out while connection was being cancelled"

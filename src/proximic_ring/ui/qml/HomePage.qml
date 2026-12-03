@@ -14,6 +14,11 @@ UiScrollView {
     signal connectionRequested()
     signal deleteHistoryRequested(var record)
     signal devicePickerRequested()
+    function openQuickStart(target) {
+        if (target === "voice") tutorialRequested()
+        else if (target === "touchpad") touchpadRequested()
+        else gesturesRequested()
+    }
     FigmaTheme { id: theme }
     objectName: "homePage"
     readonly property var connection: page.controller.connectionInfo
@@ -74,29 +79,41 @@ UiScrollView {
             }
         }
         GridLayout {
-            Layout.fillWidth: true
-            columns: width >= 850 ? 2 : 1
+            Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.maximumWidth: page.availableWidth
+            Layout.alignment: Qt.AlignLeft
+            columns: width >= 680 ? 2 : 1
             columnSpacing: 16; rowSpacing: 16
             Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredWidth: 418
-                Layout.preferredHeight: page.connection.state === "failed" ? 274 : 234
-                radius: 16; color: theme.surface; border.color: theme.line
+                objectName: "homeConnectionCard"
+                Layout.fillWidth: true; Layout.fillHeight: true
+                Layout.preferredWidth: 448; Layout.minimumWidth: 0
+                implicitHeight: deviceContent.implicitHeight + 36
+                radius: 12; color: theme.surface; border.color: theme.line
                 ColumnLayout {
-                    anchors.fill: parent; anchors.margins: 20; spacing: 6
-                    RowLayout {
-                        Layout.fillWidth: true
-                        FigmaIcon { symbol: "ring"; Layout.preferredWidth: 20; Layout.preferredHeight: 20 }
-                        Label {
-                            Layout.fillWidth: true
-                            text: page.controller.deviceName || "我的 Ring"
-                            color: theme.text; font.pixelSize: 22; font.weight: Font.Bold; elide: Text.ElideRight
+                    id: deviceContent
+                    anchors.fill: parent; anchors.margins: 16
+                    anchors.topMargin: 18; anchors.bottomMargin: 18
+                    spacing: 12
+                    GridLayout {
+                        Layout.fillWidth: true; Layout.minimumWidth: 0
+                        columns: deviceContent.width >= deviceActions.implicitWidth + 132 ? 2 : 1
+                        columnSpacing: 12; rowSpacing: 6
+                        RowLayout {
+                            Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 6
+                            FigmaIcon { symbol: "ring"; Layout.preferredWidth: 20; Layout.preferredHeight: 20 }
+                            Label {
+                                Layout.fillWidth: true; Layout.minimumWidth: 0
+                                text: page.controller.deviceName || "我的 Ring"
+                                color: theme.text; font.pixelSize: 18; font.weight: Font.DemiBold; elide: Text.ElideRight
+                            }
                         }
                         RowLayout {
-                            spacing: 0
+                            id: deviceActions
+                            Layout.alignment: Qt.AlignRight; Layout.fillWidth: false; spacing: 0
                             FigmaAction {
                                 id: connectionAction
                                 objectName: "homeConnectionButton"
+                                implicitHeight: 40; leftPadding: 16; rightPadding: 16
                                 joinedRight: connectionMenuButton.visible
                                 text: page.connection.actionText
                                 primary: page.connection.primary
@@ -109,6 +126,7 @@ UiScrollView {
                             FigmaAction {
                                 id: connectionMenuButton
                                 objectName: "homeR1ConnectionMenuButton"
+                                implicitHeight: connectionAction.implicitHeight
                                 joinedLeft: true
                                 primary: connectionAction.primary
                                 primaryColor: connectionAction.primaryColor
@@ -140,44 +158,53 @@ UiScrollView {
                                     }
                                 }
                             }
-                        }
-                        FigmaAction {
-                            objectName: "homeDevicePickerButton"
-                            text: "切换设备"
-                            quiet: true
-                            visible: page.controller.canReconnect || page.controller.connected
-                            enabled: !page.controller.connected && !page.controller.busy && !page.controller.scanBusy
-                            ToolTip.visible: (enabled && hovered)
-                            ToolTip.text: page.controller.connected ? "请先断开当前设备，再选择其他戒指" : "搜索并选择其他戒指"
-                            onClicked: page.devicePickerRequested()
+                            FigmaAction {
+                                objectName: "homeDevicePickerButton"
+                                Layout.leftMargin: 2; implicitHeight: 40; leftPadding: 14; rightPadding: 14
+                                text: "切换设备"
+                                quiet: true
+                                visible: page.controller.canReconnect || page.controller.connected
+                                enabled: !page.controller.connected && !page.controller.busy && !page.controller.scanBusy
+                                onClicked: page.devicePickerRequested()
+                            }
                         }
                     }
-                    Image { Layout.alignment: Qt.AlignHCenter; Layout.fillHeight: true; Layout.preferredWidth: 128; Layout.preferredHeight: 143; source: "../assets/figma/redesign-383-9247-ring-product-artwork.png"; fillMode: Image.PreserveAspectFit }
-                    RowLayout {
-                        id: connectionStatusRow
-                        Layout.alignment: Qt.AlignHCenter; Layout.fillWidth: false
-                        Layout.maximumWidth: parent.width; spacing: 7
-                        BusyIndicator {
-                            objectName: "homeConnectionSpinner"
-                            Layout.preferredWidth: 16; Layout.preferredHeight: 16
-                            padding: 0
-                            visible: page.connection.pending
-                            running: visible
+                    ColumnLayout {
+                        Layout.fillWidth: true; Layout.minimumWidth: 0
+                        Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
+                        spacing: 8
+                        Image {
+                            objectName: "homeRingArtwork"
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.preferredWidth: 124; Layout.preferredHeight: 120
+                            source: "../assets/figma/redesign-383-9247-ring-product-artwork.png"
+                            fillMode: Image.PreserveAspectFit
                         }
-                        Rectangle {
-                            visible: !page.connection.pending
-                            width: 6; height: 6; radius: 3
-                            color: page.connection.state === "failed" ? "#B44852"
-                                   : page.controller.connected ? theme.success : "#A0A8BA"
-                        }
-                        Label {
-                            objectName: "homeConnectionStatus"
-                            Layout.maximumWidth: connectionStatusRow.parent.width - 30
-                            text: page.connection.state === "failed" ? page.connection.label
-                                : page.connection.detail + (page.controller.connected && page.controller.batteryAvailable
-                                  ? " · 电量 " + page.controller.batteryPercentage + "%" : "")
-                            color: theme.muted; font.pixelSize: 12
-                            horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
+                        RowLayout {
+                            Layout.alignment: Qt.AlignHCenter; Layout.fillWidth: false
+                            Layout.maximumWidth: deviceContent.width; spacing: 6
+                            BusyIndicator {
+                                objectName: "homeConnectionSpinner"
+                                Layout.preferredWidth: 16; Layout.preferredHeight: 16
+                                padding: 0
+                                visible: page.connection.pending
+                                running: visible
+                            }
+                            Rectangle {
+                                visible: !page.connection.pending
+                                width: 6; height: 6; radius: 3
+                                color: page.connection.state === "failed" ? "#B44852"
+                                       : page.controller.connected ? theme.success : "#A0A8BA"
+                            }
+                            Label {
+                                objectName: "homeConnectionStatus"
+                                Layout.maximumWidth: Math.max(0, deviceContent.width - 24)
+                                text: page.connection.state === "failed" ? page.connection.label
+                                    : page.connection.detail + (page.controller.connected && page.controller.batteryAvailable
+                                      ? " · 电量 " + page.controller.batteryPercentage + "%" : "")
+                                color: theme.muted; font.pixelSize: 12
+                                elide: Text.ElideRight
+                            }
                         }
                     }
                     Rectangle {
@@ -198,7 +225,7 @@ UiScrollView {
             }
             HomeStatistics {
                 objectName: "homeStatisticsPanel"
-                Layout.fillWidth: true; Layout.preferredWidth: 498
+                Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredWidth: 352; Layout.minimumWidth: 0
                 statistics: page.controller.homeStatistics
             }
         }
@@ -206,33 +233,33 @@ UiScrollView {
             Layout.fillWidth: true; spacing: 12
             RowLayout {
                 Layout.fillWidth: true
-                Label { text: "快速开始"; color: theme.text; font.pixelSize: 22; font.weight: Font.Medium }
+                Label { text: "快速开始"; color: theme.text; font.pixelSize: 17; font.weight: Font.DemiBold }
                 Item { Layout.fillWidth: true }
 
             }
             GridLayout {
-                Layout.fillWidth: true; columns: width >= 760 ? 3 : 1; columnSpacing: 16; rowSpacing: 12
+                Layout.fillWidth: true; columns: width >= 540 ? 3 : 1; columnSpacing: 16; rowSpacing: 12
                 Repeater {
                     model: [{title: "语音输入", detail: "学会听写、润色和修改", icon: "mic", link: "新手教学", target: "voice"},
                             {title: "手势控制", detail: "调整不同场景的手势映射", icon: "gesture", link: "配置手势", target: "gestures"},
                             {title: "触摸板与笔画输入", detail: "控制鼠标，使用笔画输入", icon: "pointer", link: "新手教学", target: "touchpad"}]
                     delegate: AbstractButton {
                         required property var modelData
-                        Layout.fillWidth: true; Layout.preferredWidth: 280; implicitHeight: 144
+                        Layout.fillWidth: true; Layout.preferredWidth: 280; implicitHeight: 118
                         hoverEnabled: enabled
                         Accessible.name: modelData.title
-                        onClicked: { if (modelData.target === "gestures") page.gesturesRequested(); else if (modelData.target === "voice") page.tutorialRequested() }
+                        onClicked: page.openQuickStart(modelData.target)
                         background: Rectangle { radius: 12; color: theme.surface; border.color: theme.line }
                         contentItem: ColumnLayout {
-                            anchors.fill: parent; anchors.margins: 16; spacing: 6
+                            anchors.fill: parent; anchors.margins: 12; spacing: 4
                             RowLayout {
                                 Layout.fillWidth: true
-                                Label { text: modelData.title; color: theme.text; font.pixelSize: 18; font.weight: Font.Medium; Layout.fillWidth: true; elide: Text.ElideRight }
-                                Rectangle { Layout.preferredWidth: 40; Layout.preferredHeight: 40; color: theme.subtle; radius: 10; FigmaIcon { anchors.centerIn: parent; symbol: modelData.icon } }
+                                Label { text: modelData.title; color: theme.text; font.pixelSize: 15; font.weight: Font.Medium; Layout.fillWidth: true; elide: Text.ElideRight }
+                                Rectangle { Layout.preferredWidth: 28; Layout.preferredHeight: 28; color: theme.subtle; radius: 10; FigmaIcon { anchors.centerIn: parent; symbol: modelData.icon } }
                             }
-                            Label { Layout.fillWidth: true; text: modelData.detail; color: theme.muted; font.pixelSize: 16; wrapMode: Text.Wrap }
+                            Label { Layout.fillWidth: true; text: modelData.detail; color: theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap }
                             Item { Layout.fillHeight: true }
-                            FigmaAction { Layout.fillWidth: true; implicitHeight: 32; navigation: true; text: modelData.link; enabled: modelData.target !== "touchpad"; onClicked: { if (modelData.target === "voice") page.tutorialRequested(); else page.gesturesRequested() } }
+                            FigmaAction { Layout.fillWidth: true; implicitHeight: 32; navigation: true; text: modelData.link; font.pixelSize: 12; onClicked: page.openQuickStart(modelData.target) }
                         }
                     }
                 }
@@ -242,7 +269,7 @@ UiScrollView {
             Layout.fillWidth: true; spacing: 12
             RowLayout {
                 Layout.fillWidth: true
-                Label { text: "最近语音记录"; color: theme.text; font.pixelSize: 22; font.weight: Font.Medium }
+                Label { text: "最近语音记录"; color: theme.text; font.pixelSize: 17; font.weight: Font.DemiBold }
                 Item { Layout.fillWidth: true }
                 FigmaAction { objectName: "homeAllHistoryButton"; text: "查看全部记录"; navigation: true; implicitHeight: 32; onClicked: page.voiceRequested(true) }
             }

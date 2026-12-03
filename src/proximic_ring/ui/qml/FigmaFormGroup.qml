@@ -8,52 +8,24 @@ Control {
     property string description: ""
     property string symbol: ""
     property bool flat: false
+    property color surfaceColor: "#FBFCFE"
     default property alias rows: body.data
     Layout.fillWidth: true
-    padding: flat ? 0 : 20
-    bottomPadding: 20
+    font.pixelSize: theme.bodySize
+    padding: 0
+    bottomPadding: 0
     implicitWidth: implicitContentWidth + leftPadding + rightPadding
     implicitHeight: implicitContentHeight + topPadding + bottomPadding
     FigmaTheme { id: theme }
-    background: Rectangle {
-        radius: 12
-        color: group.flat ? "transparent" : theme.surface
-        border.color: group.flat ? "transparent" : theme.line
-        Rectangle { visible: group.flat; anchors.bottom: parent.bottom; width: parent.width; height: 1; color: theme.line }
-    }
+    background: null
     contentItem: ColumnLayout {
-        spacing: 16
-        ColumnLayout {
-            Layout.fillWidth: true
-            spacing: 6
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
-                UiIcon {
-                    visible: false
-                    symbol: group.symbol; tint: true; ink: theme.primary
-                    Layout.preferredWidth: 20; Layout.preferredHeight: 20
-                }
-                Label {
-                    Layout.fillWidth: true
-                    text: group.title
-                    font.pixelSize: 22; font.weight: Font.Medium
-                    color: theme.text; wrapMode: Text.Wrap
-                }
-            }
-            Label {
-                Layout.fillWidth: true
-                visible: text.length > 0
-                text: group.description
-                font.pixelSize: group.flat ? 16 : 14; lineHeight: 1.2
-                color: theme.muted; wrapMode: Text.Wrap
-            }
-        }
-
-        ColumnLayout {
-            id: body
-            Layout.fillWidth: true
-            spacing: 20
+        spacing: 7
+        Label { Layout.fillWidth: true; text: group.title; color: theme.text; font.pixelSize: theme.sectionTitleSize; font.weight: Font.DemiBold; wrapMode: Text.Wrap }
+        Label { visible: text.length > 0; Layout.fillWidth: true; text: group.description; color: theme.muted; font.pixelSize: theme.captionSize; wrapMode: Text.Wrap }
+        Rectangle {
+            Layout.fillWidth: true; implicitHeight: body.implicitHeight + 24
+            radius: 11; color: group.surfaceColor; border.color: theme.line
+            ColumnLayout { id: body; anchors { top: parent.top; left: parent.left; right: parent.right; margins: 12 } spacing: 12 }
         }
     }
 }

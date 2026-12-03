@@ -1109,10 +1109,10 @@ class RecognitionRuntime:
                 )
 
             def interrupt_idle_audio_read():
-                if self.settings.ring_mic_on_demand and audio_source is source:
-                    if ((cancel_utterance_event is not None and cancel_utterance_event.is_set())
-                            or not wants_ring_audio()):
-                        return True
+                if cancel_utterance_event is not None and cancel_utterance_event.is_set():
+                    return True
+                if self.settings.ring_mic_on_demand and audio_source is source and not wants_ring_audio():
+                    return True
                 return (audio_settings is not None and audio_settings.pending and not audio_settings.applying
                         and audio_settings.allowed.is_set() and safe_to_change_audio())
 
@@ -1242,17 +1242,26 @@ class RecognitionRuntime:
                     disconnect_event.wait(.05)
                     continue
                 on_demand = self.settings.ring_mic_on_demand and audio_source is source
+                if cancel_utterance_event is not None and cancel_utterance_event.is_set():
+                    # Release the gesture gate even if a flash recording has
+                    # interrupted PCM. Retire the old START before accepting another.
+                    discard_current = getattr(controller, "discard_current", None)
+                    if callable(discard_current):
+                        discard_current()
+                    cancel_pending = getattr(controller, "cancel_pending", None)
+                    if callable(cancel_pending):
+                        cancel_pending()
+                    if detector is not None:
+                        detector.reset()
+                    manual_recording = False
+                    cancel_utterance_event.clear()
+                    on_state("[ASR] CANCELLED reason=user-request")
+                    if not on_demand:
+                        recognition_was_enabled = recognition_event.is_set()
+                    continue
                 if on_demand:
                     if not manual_key_held():
                         manual_key_consumed = False
-                    if cancel_utterance_event is not None and cancel_utterance_event.is_set():
-                        controller.discard_current()
-                        controller.cancel_pending()
-                        manual_recording = False
-                        if detector is not None:
-                            detector.reset()
-                        cancel_utterance_event.clear()
-                        on_state("[ASR] CANCELLED reason=user-request")
                     wants_audio = wants_ring_audio()
                     if not wants_audio:
                         mic_start_failed = False
@@ -1311,28 +1320,9 @@ class RecognitionRuntime:
                     or time.monotonic_ns()
                 )
 
-                if (
-                    cancel_utterance_event is not None
-                    and cancel_utterance_event.is_set()
-                ):
-                    discard_current = getattr(controller, "discard_current", None)
-                    if callable(discard_current):
-                        discard_current()
-                    cancel_pending = getattr(controller, "cancel_pending", None)
-                    if callable(cancel_pending):
-                        cancel_pending()
-                    if detector is not None:
-                        detector.reset()
-                    # Keep confirm gestures gated until the controller's old
-                    # tap flags are cleared; otherwise a new START can be lost.
-                    cancel_utterance_event.clear()
-                    # UI cancellation can race with END closing the gate.
-                    # Acknowledge only after retiring all pending ASR work so
-                    # the Qt owner can reopen that gate even without a final.
-                    on_state("[ASR] CANCELLED reason=user-request")
-                    # Keep the user's recognition on/off choice unchanged.
-                    # The next block begins with clean detector/session clocks.
-                    recognition_was_enabled = recognition_event.is_set()
+                if cancel_utterance_event is not None and cancel_utterance_event.is_set():
+                    # Cancellation raced with read(). Discard this block and
+                    # handle the request at the top of the loop.
                     continue
 
                 if finish_utterance_event is not None and finish_utterance_event.is_set():

@@ -276,7 +276,7 @@ def test_two_click_hints_follow_selection_not_touchpad_dwell(screenshot):
     start(cap)
     window = cap.windows[0]
     assert window.title.text() == '点击第一个角'
-    assert '两次点击' in window.hint.text()
+    assert '两个对角' in window.hint.text() and '分别点击' in window.hint.text()
     owner.touchpad.dwellMs = 350
     assert '停留' not in window.hint.text() and 'ms' not in window.hint.text()
     QTest.mouseClick(window, Qt.LeftButton, pos=QPoint(40, 50))
@@ -286,7 +286,7 @@ def test_two_click_hints_follow_selection_not_touchpad_dwell(screenshot):
     expected_exit = '左滑 / 中指捏合退出' if sys.platform == "win32" else '左滑退出'
     assert '点击画面重新选区' in window.hint.text() and expected_exit in window.back.text()
     assert 'tap / 右滑保存并复制后退出' in window.hint.text()
-    assert window.confirm.toolTip() == cap.confirm_hint
+    assert not window.confirm.toolTip() and window.confirm.accessibleDescription() == cap.confirm_hint
     assert window.confirm.isEnabled()
 
 

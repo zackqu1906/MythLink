@@ -1,15 +1,18 @@
 import QtQuick
+import QtQuick.Controls.impl as Impl
 
 Rectangle {
     id: preview
     required property var gestures
     property string functionAsset: ""
+    property bool neutral: false
+    FigmaTheme { id: theme }
     property real maximumWidth: 1000
     readonly property var assignedGestures: gestures.filter(function(name) { return name.length > 0 })
     implicitWidth: Math.min(maximumWidth, Math.max(59, (assignedGestures.length + (functionAsset ? 1 : 0)) * 25 + 9))
     implicitHeight: contents.implicitHeight + 8
     radius: 4
-    color: "#F0F4FC"
+    color: neutral ? theme.settingsSurface : "#F0F4FC"
     Flow {
         id: contents
         anchors.centerIn: parent
@@ -21,7 +24,8 @@ Rectangle {
                 required property string modelData
                 readonly property bool doubleGesture: modelData.indexOf("double-") === 0
                 width: 24; height: 24
-                Image {
+                Impl.IconImage {
+                    color: preview.neutral ? theme.settingsInk : "transparent"
                     objectName: "voicePreviewGesture_" + parent.modelData
                     anchors.centerIn: parent
                     width: 20; height: 20
@@ -32,14 +36,15 @@ Rectangle {
                     objectName: "voicePreviewCount_" + parent.modelData
                     visible: parent.doubleGesture
                     anchors.right: parent.right; anchors.bottom: parent.bottom
-                    text: "2"; font.pixelSize: 10; font.bold: true; color: "#0019CE"
+                    text: "2"; font.pixelSize: 10; font.bold: true; color: preview.neutral ? theme.settingsInk : "#0019CE"
                 }
             }
         }
         Item {
             visible: preview.functionAsset.length > 0
             width: 24; height: 24
-            Image {
+            Impl.IconImage {
+                color: preview.neutral ? theme.settingsInk : "transparent"
                 objectName: "voicePreviewFunction"
                 anchors.centerIn: parent
                 width: preview.functionAsset === "function-edit" ? 18 : 20

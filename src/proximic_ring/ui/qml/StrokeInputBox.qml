@@ -363,9 +363,6 @@ Item {
                     text: box.touchpad.trialHint
                     wrapMode: box.compact ? Text.NoWrap : Text.Wrap
                     elide: Text.ElideRight; maximumLineCount: box.compact ? 1 : 3
-                    HoverHandler { id: hintHover }
-                    ToolTip.visible: hintHover.hovered && truncated
-                    ToolTip.text: text
                 }
             }
         }
@@ -375,7 +372,7 @@ Item {
             objectName: "strokeSelectionColumn"
             z: 1
             Layout.fillWidth: true
-            implicitHeight: selection.implicitHeight + 2 * (box.compact ? 8 : 10)
+            implicitHeight: selection.implicitHeight + 2 * (box.compact ? 7 : 10)
             ColumnLayout {
                 id: selection
                 anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter
@@ -398,9 +395,6 @@ Item {
                             color: box.touchpad.selectionState.phase === "selecting" ? "#234CDB" : box.mutedInk
                             font.pixelSize: 11; font.weight: box.touchpad.selectionState.phase === "selecting" ? Font.Bold : Font.Normal
                             elide: Text.ElideRight
-                            HoverHandler { id: selectionHintHover }
-                            ToolTip.visible: selectionHintHover.hovered && truncated
-                            ToolTip.text: selectionHintLabel.text
                         }
                     }
                     RowLayout {

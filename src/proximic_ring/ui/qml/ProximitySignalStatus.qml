@@ -6,6 +6,7 @@ ColumnLayout {
     id: panel
     required property var controller
     property string namePrefix: "proximityLive"
+    property bool showDetails: true
     property bool showChart: false
     readonly property var calibrationBaseline: controller.savedCalibration.baseline
     readonly property var nearThreshold: typeof controller.learnedThresholds.unlock === "number"
@@ -18,9 +19,11 @@ ColumnLayout {
     }
 
     Label {
+        visible: panel.showChart
         text: "实时距离信号"; color: theme.text; font.pixelSize: 16; font.weight: Font.Medium
     }
     GridLayout {
+        visible: panel.showDetails
         Layout.fillWidth: true
         columns: panel.width >= 600 ? 4 : 2
         columnSpacing: 16; rowSpacing: 12
@@ -51,12 +54,14 @@ ColumnLayout {
         controller: panel.controller
     }
     Label {
+        visible: panel.showDetails
         objectName: panel.namePrefix + "Decision"
         Layout.fillWidth: true; Layout.preferredWidth: 1
         text: "走路分数 ≥ 0.83 时标黄。锁屏取该 5 秒窗口内最后 4 个 RSSI 读数。后两个的中位数比前两个低至少 2 dB，且后两个的最强值比前两个的最弱值低至少 2 dB 时锁屏。亮屏检查窗口最后 4 秒的 RSSI，信号回升并达到靠近门槛时亮屏。"
         color: theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
     }
     Label {
+        visible: panel.showDetails
         objectName: panel.namePrefix + "Learning"
         Layout.fillWidth: true; Layout.preferredWidth: 1
         text: panel.controller.baselineLearningStatus

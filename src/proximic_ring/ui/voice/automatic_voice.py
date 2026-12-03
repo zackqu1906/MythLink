@@ -26,6 +26,9 @@ class AutomaticVoiceMixin:
         inline = self._inline_input
         if self._inline_enabled() and inline.active:
             return inline.session_automatic
+        guide = getattr(self, "firstUseVoiceGuide", None)
+        if guide and not inline.enabled and guide.key is not None and self._utterance_active:
+            return False
         return self._input_routing_mode == INPUT_ROUTING_AUTO
 
     def _init_automatic_voice(self):
