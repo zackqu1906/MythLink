@@ -14,7 +14,13 @@ UiScrollView {
     objectName: "lockPage"
     FigmaTheme { id: theme }
     clip: true; contentWidth: availableWidth; contentHeight: content.height
+    rightPadding: scrollBar.implicitWidth
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+    ScrollBar.vertical: SettingsScrollBar {
+        id: scrollBar
+        parent: page
+        anchors { top: page.top; right: page.right; bottom: page.bottom }
+    }
     onVisibleChanged: if (visible) proximity.refresh()
     Column {
         id: content
