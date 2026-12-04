@@ -151,13 +151,16 @@ ColumnLayout {
             }
         }
         Item { Layout.fillWidth: true }
-        ComboBox {
+        FigmaSelect {
             id: spanSelect
+            objectName: "proximityChartTimeRange"
+            Accessible.name: "图表时间范围"
+            Layout.preferredWidth: 96
             model: ["15 秒", "30 秒", "60 秒"]
             currentIndex: 2
             onActivated: chart.refresh()
         }
-        Button {
+        FigmaAction {
             objectName: "proximityChartPause"
             text: chart.following ? "暂停图表" : "回到实时"
             onClicked: { chart.following = !chart.following; chart.refresh() }
