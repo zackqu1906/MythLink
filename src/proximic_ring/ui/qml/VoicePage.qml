@@ -64,10 +64,17 @@ UiScrollView {
         }
     }
     function scrollToHistory() { historyRequested() }
+    function showHotwords() {
+        hotwordsExpanded = true
+        hotwordDialog.open()
+    }
     function toggleHotwords() {
-        hotwordsExpanded = !hotwordsExpanded
-        if (hotwordsExpanded) hotwordDialog.open()
-        else { hotwordLibrary.cancelDrag(); hotwordDialog.close() }
+        if (!hotwordsExpanded) showHotwords()
+        else {
+            hotwordsExpanded = false
+            hotwordLibrary.cancelDrag()
+            hotwordDialog.close()
+        }
     }
     readonly property var currentVoiceBindings: {
         var rows = controller.voiceGestureConfiguration

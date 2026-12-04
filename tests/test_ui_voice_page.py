@@ -310,7 +310,7 @@ def test_hud_size_setting_is_persistent_and_display_only(inline_ui, tmp_path, si
     dialog = root.findChild(QObject, "runtimeSettingsDialog")
     QMetaObject.invokeMethod(dialog, "open")
     QTest.qWait(180)
-    click(root, "settingsGeneralEntry")
+    click(root, "preferencesNav1")
     QTest.qWait(60)
     slider = root.findChild(QObject, "voiceHudScaleSlider")
     assert slider is not None and slider.property("visible")

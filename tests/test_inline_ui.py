@@ -208,26 +208,27 @@ def test_shortcut_click_capture_cancel_invalid_key_and_shortcut_override(inline_
     conflict.deleteLater()
 
 
-def test_settings_pages_and_back_navigation_fit_small_window(inline_ui):
+def test_settings_pages_and_sidebar_fit_small_window(inline_ui):
     from PySide6.QtCore import Q_ARG, QMetaObject, QObject, QPointF
     from PySide6.QtQuick import QQuickItem
     from PySide6.QtTest import QTest
+    from test_ui_shell import visual_child
     _, _, _, root, _ = inline_ui
     root.resize(940, 700)
     root.show()
     dialog = root.findChild(QObject, "runtimeSettingsDialog")
     QMetaObject.invokeMethod(dialog, "open")
     QTest.qWait(150)
-    QMetaObject.invokeMethod(root.findChild(QObject, "advancedSettingsButton"), "click")
+    QMetaObject.invokeMethod(visual_child(root.contentItem(), "advancedSettingsButton"), "clicked")
     QTest.qWait(160)
     advanced = root.findChild(QObject, "advancedSettingsPage")
     assert advanced.property("visible") and dialog.property("opened")
     for index in (4, 5):
         assert root.findChild(QQuickItem, f"settingsPage{index}").isVisible()
-    done = root.findChild(QQuickItem, "settingsOverviewBackButton")
+    done = visual_child(root.contentItem(), "preferencesNav1")
     p = done.mapToScene(QPointF(0, 0))
     assert 0 <= p.y() and p.y() + done.height() <= root.height()
-    QMetaObject.invokeMethod(done, "click")
+    QMetaObject.invokeMethod(done, "clicked")
     QTest.qWait(160)
     assert dialog.property("visible")
     QMetaObject.invokeMethod(root, "showSettings", Q_ARG("QVariant", 6))

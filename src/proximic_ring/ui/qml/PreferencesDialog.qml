@@ -2,68 +2,135 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Figma 259:7478 / 259:7570 / 259:7610 share the same window geometry.
 FigmaDialog {
     id: dialog
     property int section: 0
+    property var categories: []
+    property string selectedCategory: ""
     property bool showBack: false
     property string backObjectName: ""
     property string closeObjectName: "preferencesCloseButton"
-    signal accountRequested()
-    signal settingsRequested()
+    readonly property real sidebarWidth: 224
+    signal categoryRequested(string key)
     signal backRequested()
     signal closeRequested()
     onCloseRequested: close()
+    onSelectedCategoryChanged: Qt.callLater(revealSelectedCategory)
+
+    function revealCategory(key) {
+        const index = categories.findIndex(category => category.key === key)
+        const row = index >= 0 ? categoryRows.itemAt(index) : null
+        if (!row || !row.visible || sidebar.height <= 0)
+            return
+        if (row.y < sidebar.contentY)
+            sidebar.contentY = row.y
+        else if (row.y + row.height > sidebar.contentY + sidebar.height)
+            sidebar.contentY = row.y + row.height - sidebar.height
+    }
+
+    function revealSelectedCategory() {
+        revealCategory(selectedCategory)
+    }
+
+    Connections {
+        target: dialog
+        function onOpened() { dialog.revealSelectedCategory() }
+    }
+
     parent: Overlay.overlay
     anchors.centerIn: parent
     width: Math.min(1080, parent.width - 48)
     height: Math.min(720, parent.height - 48)
     modal: true; popupType: Popup.Item
     closePolicy: Popup.CloseOnEscape
-    leftPadding: 256; rightPadding: 32; topPadding: 88; bottomPadding: 36
+    leftPadding: sidebarWidth + 32; rightPadding: 32; topPadding: 88; bottomPadding: 36
     header: null; footer: null
     FigmaTheme { id: theme }
     background: Rectangle {
         radius: 25; color: theme.background; border.color: theme.line
         UiWindowDragArea { anchors.fill: parent }
         Rectangle {
-            width: 224; height: parent.height; radius: 25; color: theme.subtle
+            width: dialog.sidebarWidth; height: parent.height; radius: 25; color: theme.subtle
             Rectangle { anchors.right: parent.right; width: 25; height: parent.height; color: theme.subtle }
             ColumnLayout {
-                anchors.fill: parent; anchors.margins: 20; anchors.topMargin: 32; spacing: 16
-                Label { text: "偏好设置"; Layout.preferredHeight: 32; color: theme.text; font.pixelSize: 22; font.weight: Font.Medium; verticalAlignment: Text.AlignVCenter }
-                Repeater {
-                    model: [{text: "账户", icon: "account"}, {text: "设置", icon: "preference-settings"}, {text: "帮助", icon: "preference-help"}]
-                    AbstractButton {
-                        required property int index
-                        required property var modelData
-                        objectName: "preferencesNav" + index
-                        Layout.fillWidth: true; implicitHeight: 44
-                        leftPadding: 12; rightPadding: 12
-                        hoverEnabled: enabled; checked: dialog.section === index
-                        Accessible.name: modelData.text
-                        background: Rectangle {
-                            radius: 8
-                            color: parent.checked || parent.down ? theme.selection : (parent.enabled && parent.hovered) ? theme.subtle : "transparent"
-                            border.width: parent.visualFocus ? 2 : 0; border.color: theme.primary
-                        }
-                        contentItem: RowLayout {
-                            spacing: 12
-                            FigmaIcon { symbol: modelData.icon; Layout.preferredWidth: 20; Layout.preferredHeight: 20 }
-                            Label { Layout.fillWidth: true; text: modelData.text; color: theme.text; font.pixelSize: 16; font.weight: Font.Medium }
-                        }
-                        onClicked: {
-                            if (index === 0) dialog.accountRequested()
-                            else if (index === 1) dialog.settingsRequested()
-                            else dialog.helpRequested()
+                anchors.fill: parent; anchors.margins: 20; anchors.topMargin: 32; spacing: 14
+                Label {
+                    text: "偏好设置"
+                    Layout.leftMargin: 8; Layout.preferredHeight: 32
+                    color: theme.text; font.pixelSize: 20; font.weight: Font.Medium
+                    verticalAlignment: Text.AlignVCenter
+                }
+                Flickable {
+                    id: sidebar
+                    objectName: "preferencesSidebarScroll"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    contentWidth: width
+                    contentHeight: sidebarRows.implicitHeight
+                    flickableDirection: Flickable.VerticalFlick
+                    boundsBehavior: Flickable.StopAtBounds
+                    clip: true
+                    onHeightChanged: Qt.callLater(dialog.revealSelectedCategory)
+                    ScrollBar.vertical: PreferenceScrollBar { }
+
+                    Column {
+                        id: sidebarRows
+                        width: sidebar.width - 8
+                        spacing: 4
+                        Repeater {
+                            id: categoryRows
+                            model: dialog.categories
+                            onItemAdded: Qt.callLater(dialog.revealSelectedCategory)
+                            AbstractButton {
+                                id: categoryButton
+                                required property var modelData
+                                objectName: modelData.objectName
+                                text: modelData.text
+                                visible: modelData.available !== false
+                                width: sidebarRows.width; height: 38
+                                leftPadding: 10; rightPadding: 10
+                                hoverEnabled: enabled
+                                activeFocusOnTab: true
+                                checked: dialog.selectedCategory === modelData.key
+                                Accessible.name: text
+                                onClicked: dialog.categoryRequested(modelData.key)
+                                onActiveFocusChanged: if (activeFocus) dialog.revealCategory(modelData.key)
+                                background: Rectangle {
+                                    radius: 8
+                                    color: categoryButton.checked || categoryButton.down
+                                        ? theme.selection : categoryButton.hovered ? theme.background : "transparent"
+                                    border.width: categoryButton.visualFocus ? 2 : 0; border.color: theme.primary
+                                }
+                                contentItem: RowLayout {
+                                    spacing: 10
+                                    Loader {
+                                        Layout.preferredWidth: 18; Layout.preferredHeight: 18
+                                        sourceComponent: categoryButton.modelData.icon === "keyboard" ? keyboardSymbol : navigationSymbol
+                                        Component {
+                                            id: keyboardSymbol
+                                            GestureHudIcon { symbol: "keyboard"; ink: theme.text }
+                                        }
+                                        Component {
+                                            id: navigationSymbol
+                                            FigmaIcon { symbol: categoryButton.modelData.icon }
+                                        }
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: categoryButton.text
+                                        color: theme.text; font.pixelSize: 15; font.weight: Font.Medium
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-                Item { Layout.fillHeight: true }
             }
         }
         RowLayout {
-            x: 256; y: 32; width: parent.width - 288; height: 36; spacing: 8
+            x: dialog.leftPadding; y: 32
+            width: parent.width - x - dialog.rightPadding; height: 36; spacing: 8
             FigmaBackAction {
                 visible: dialog.showBack; objectName: dialog.backObjectName
                 Layout.preferredWidth: implicitWidth; Layout.preferredHeight: implicitHeight

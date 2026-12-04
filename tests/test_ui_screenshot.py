@@ -34,7 +34,7 @@ def test_screenshot_system_action_and_directory_settings(mapping_ui, tmp_path, m
 
     QMetaObject.invokeMethod(root, 'showSettings', Q_ARG('QVariant', 6))
     QTest.qWait(180)
-    click(root, 'settingsGeneralEntry')
+    click(root, 'preferencesNav1')
     flick = find(root, 'runtimeSettingsScroll').property('contentItem')
     row = find(root, 'screenshotDirectoryRow')
     offset = row.mapToItem(flick, QPointF()).y() - 20

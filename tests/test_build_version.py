@@ -78,28 +78,36 @@ def test_running_app_prefers_its_packaged_version(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif(sys.platform != 'darwin', reason='macOS Bash build entry')
-@pytest.mark.parametrize('args,expected', [([], '0.6.10'), (['--auto-version'], '0.6.10'),
-                                         (['--version', '1.2.3'], '1.2.3')])
-def test_macos_entry_selects_version_before_packaging(tmp_path, args, expected):
+@pytest.mark.parametrize('args,expected,rime', [
+    ([], '0.6.10', None),
+    (['--auto-version'], '0.6.10', None),
+    (['--version', '1.2.3'], '1.2.3', '0'),
+])
+def test_macos_entry_selects_version_and_rime_before_packaging(tmp_path, args, expected, rime):
     import pty
     scripts = tmp_path / 'scripts'
     scripts.mkdir()
     shutil.copyfile(ROOT / 'scripts/build-macos.sh', scripts / 'build-macos.sh')
     (scripts / 'macos-signing-env.sh').write_text('APPLE_SIGNING_IDENTITY=-\n')
+    (scripts / 'setup-rime-macos.sh').write_text('echo "Preparing Rime"\n')
+    (scripts / 'build-input-method.sh').write_text('echo "Building IME with Rime=$MYTHLINK_ENABLE_RIME"\nexit 91\n')
     (tmp_path / 'tools').mkdir()
     shutil.copyfile(ROOT / 'tools/build_version.py', tmp_path / 'tools/build_version.py')
     (tmp_path / 'pyproject.toml').write_text('[project]\nversion = "0.6.9"\n')
     python = tmp_path / '.build/packaging-venv-macos13/bin/python'
     python.parent.mkdir(parents=True)
-    # Run real version selection, then stop at the dependency-install boundary.
+    # Run real version selection and let the IME stub stop before native builds.
     python.write_text('#!/bin/bash\nif [[ "$1" == tools/verify_macos_python.py ]]; then\n'
                       '  [[ "$2" == "$EXPECTED_PYTHON" ]]; exit $?\nfi\n'
                       'if [[ "$1" == tools/build_version.py ]]; then\n'
-                      f'  exec {shlex.quote(sys.executable)} "$@"\nfi\nexit 91\n')
+                      f'  exec {shlex.quote(sys.executable)} "$@"\nfi\n'
+                      '[[ "$1" == "-m" && "$2" == pip || "$1" == tools/install_r1_sdk.py ]]\n')
     python.chmod(0o755)
     env = {key: value for key, value in os.environ.items() if key not in {
-        'MYTHLINK_BUILD_VERSION', 'CI', 'GITHUB_REF_TYPE', 'GITHUB_REF_NAME',
+        'MYTHLINK_BUILD_VERSION', 'MYTHLINK_ENABLE_RIME', 'CI', 'GITHUB_REF_TYPE', 'GITHUB_REF_NAME',
         'PROXIMIC_SKIP_DEPENDENCY_INSTALL', 'PROXIMIC_REQUIRE_SIGNED_RELEASE'}}
+    if rime is not None:
+        env['MYTHLINK_ENABLE_RIME'] = rime
     standalone = tmp_path / '.runtime/python-bin/python3.11'
     standalone.parent.mkdir(parents=True)
     standalone.symlink_to(sys.executable)
@@ -116,6 +124,12 @@ def test_macos_entry_selects_version_before_packaging(tmp_path, args, expected):
         stdout, stderr = process.communicate(timeout=15)
         assert process.returncode == 91, (stdout, stderr)
         assert f'Building Mythlink {expected}' in stdout
+        ime_log = f'Building IME with Rime={rime or "1"}'
+        assert ime_log in stdout
+        if rime is None:
+            assert stdout.index('Preparing Rime') < stdout.index(ime_log)
+        else:
+            assert 'Preparing Rime' not in stdout
         assert tomllib.loads((tmp_path / 'pyproject.toml').read_text())['project']['version'] == expected
         if not args:
             assert '回车使用 0.6.10' in stderr

@@ -28,13 +28,14 @@ def test_settings_combo_changes_persistent_variant_and_renders(inline_ui,monkeyp
     from PySide6.QtCore import QObject,QMetaObject,Q_ARG,QSettings,QPointF
     from PySide6.QtQuick import QQuickItem
     from PySide6.QtTest import QTest
+    from test_ui_shell import visual_child
     c,_,_,root,event=inline_ui
     event(phase='idle',ready=True)
     monkeypatch.setattr(c._text_processing_worker,'warmup_router',lambda:None)
     c.inputRoutingMode='manual_routed_edit'
     root.resize(1200,780);root.show()
     QMetaObject.invokeMethod(root,'showSettings',Q_ARG('QVariant',0))
-    QMetaObject.invokeMethod(root.findChild(QObject,'settingsAudioEntry'),'clicked')
+    QMetaObject.invokeMethod(visual_child(root.contentItem(), 'settingsAudioEntry'), 'clicked')
     QTest.qWait(100)
     row=root.findChild(QQuickItem,'routedEditVariantRow')
     combo=root.findChild(QObject,'routedEditVariantCombo')

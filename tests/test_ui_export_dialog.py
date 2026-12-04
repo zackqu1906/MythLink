@@ -1,9 +1,16 @@
 import pytest
-from PySide6.QtCore import QObject, QMetaObject, QPointF, Qt
+from PySide6.QtCore import QObject, QPointF, Qt
 from PySide6.QtTest import QTest, QSignalSpy
 
 from test_inline_ui import inline_ui
 from test_ui_figma_redesign import click, visual_child
+
+
+def open_records_settings(root):
+    click(root, "runtimeSettingsButton")
+    QTest.qWait(160)
+    click(root, "settingsRecordsEntry")
+    assert root.findChild(QObject, "runtimeSettingsDialog").property("selectedCategory") == "records"
 
 
 def click_in_settings(root, name):
@@ -23,8 +30,7 @@ def test_closing_log_preserves_settings_and_scroll(inline_ui, closing):
     _, _, _, root, _ = inline_ui
     root.resize(940, 700)
     root.show()
-    click(root, "runtimeSettingsButton")
-    QTest.qWait(160)
+    open_records_settings(root)
     settings = root.findChild(QObject, "runtimeSettingsDialog")
     hidden = QSignalSpy(settings.aboutToHide)
     click_in_settings(root, "runtimeLogButton")
@@ -56,10 +62,18 @@ def wait_discovered(selection):
 
 @pytest.mark.parametrize("size", [(1200, 780), (940, 700), (940, 560)])
 def test_themed_picker_fresh_choice_icons_folder_and_cancel(inline_ui, monkeypatch, tmp_path, size):
+    import sys
+    from PySide6.QtGui import QGuiApplication, QImage
     from PySide6.QtWidgets import QFileDialog
     from zipfile import ZipFile
     import json
     controller, bridge, _, root, _ = inline_ui
+    offscreen_macos = sys.platform == "darwin" and QGuiApplication.platformName() == "offscreen"
+    if offscreen_macos:
+        # AppKit can abort while rasterizing an icon on the offscreen provider thread.
+        image = QImage(24, 24, QImage.Format.Format_ARGB32)
+        image.fill(0xff294aca)
+        monkeypatch.setattr("proximic_ring.ui.desktop.application_icons.native_application_icon", lambda *_: image)
     for identity, app in [("one", "Safari"), ("two", "TextEdit"), ("three", "com.apple.notes")]:
         controller._gesture_history.observe(identity, gesture="tap", application=app)
     controller._gesture_history.records()
@@ -67,7 +81,7 @@ def test_themed_picker_fresh_choice_icons_folder_and_cancel(inline_ui, monkeypat
     before = list(bridge.messages)
     root.resize(*size); root.show()
     root.setProperty("topPadding", 28)  # macOS traffic-light safe area.
-    click(root, "runtimeSettingsButton"); QTest.qWait(160)
+    open_records_settings(root)
     click_in_settings(root, "exportGestureHistoryButton")
     wait_discovered(selection); QTest.qWait(180)
     assert selection.kind == "gesture"
@@ -105,7 +119,7 @@ def test_themed_picker_fresh_choice_icons_folder_and_cancel(inline_ui, monkeypat
     QTest.mouseClick(root, Qt.LeftButton, Qt.NoModifier, row.mapToScene(QPointF(25,25)).toPoint())
     assert len(selection.selectedKeys) == 1 and selection.canExport
     chosen = selection.selectedKeys[:]
-    # With LaunchServices available, verify actual native images, not just URLs.
+    # Verify that resolved image-provider requests reach the ready state.
     for i, app in enumerate(selection.applications):
         if app["path"]:
             app_icon = visual_child(root.contentItem(), "exportApplicationIcon_" + str(i))
@@ -115,7 +129,7 @@ def test_themed_picker_fresh_choice_icons_folder_and_cancel(inline_ui, monkeypat
                 QTest.qWait(10)
             assert app_icon.property("ready"), app
     QTest.qWait(100)
-    suffix = "-native" if all(app["path"] for app in selection.applications) else ""
+    suffix = "-native" if not offscreen_macos and all(app["path"] for app in selection.applications) else ""
     assert root.grabWindow().save(f"/tmp/mythlink-export-applications-{size[0]}x{size[1]}{suffix}.png")
     click(root, "cancelExportButton"); QTest.qWait(120)
     assert not controller.gestureHistory.busy and not controller.gestureHistory.error
@@ -155,17 +169,23 @@ def test_cancelled_discovery_cannot_fill_a_new_dialog(inline_ui, monkeypatch):
         return [("com.apple.safari", "Safari")]
     monkeypatch.setattr(module, "discover_options", slow)
     root.show()
-    controller.gestureHistory.export()
+    open_records_settings(root)
+    click_in_settings(root, "exportGestureHistoryButton")
     assert started.wait(1)
+    dialog = root.findChild(QObject, "exportApplicationDialog")
+    QTest.qWait(160)
+    assert dialog.property("opened")
     selection = controller.exportSelection
-    selection.cancel()
+    click(root, "cancelExportButton")
     assert not controller.gestureHistory.busy
-    controller.diagnosticExport.export("today")
+    QTest.qWait(160)
+    assert not dialog.property("visible")
+    click_in_settings(root, "settingsExportDiagnosticLogButton")
     assert selection.kind == "diagnostic" and not selection.loading
     release.set()
     QTest.qWait(250)
     assert selection.applications == [] and selection.canExport
-    assert root.findChild(QObject, "exportApplicationDialog").property("opened")
+    assert dialog.property("opened")
     QTest.keyClick(root, Qt.Key_Escape); QTest.qWait(160)
     assert not selection.active and not controller.diagnosticExport.busy
 
@@ -173,7 +193,7 @@ def test_cancelled_discovery_cannot_fill_a_new_dialog(inline_ui, monkeypatch):
 def test_grouped_view_entries_and_nested_gesture_export(inline_ui):
     controller, _, _, root, _ = inline_ui
     root.resize(940, 700); root.show()
-    click(root, "runtimeSettingsButton"); QTest.qWait(160)
+    open_records_settings(root)
     section = root.findChild(QObject, "recordsAndExportsSection")
     scroll = root.findChild(QObject, "runtimeSettingsScroll")
     flick = scroll.property("contentItem")

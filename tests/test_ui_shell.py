@@ -91,7 +91,7 @@ def test_all_gestures_are_editable_without_navigation_mutating_settings(inline_u
     assert bridge.messages == messages_before
 
 
-def test_settings_open_advanced_in_place_with_shared_back(inline_ui, tmp_path):
+def test_settings_open_advanced_in_place_with_sidebar_navigation(inline_ui, tmp_path):
     from PySide6.QtCore import QObject, QMetaObject, QPointF, Qt
     from PySide6.QtTest import QTest, QSignalSpy
 
@@ -112,18 +112,17 @@ def test_settings_open_advanced_in_place_with_shared_back(inline_ui, tmp_path):
     assert root.grabWindow().save(str(shots / "settings.png"))
     dialog = root.findChild(QObject, "runtimeSettingsDialog")
     showing, hiding = QSignalSpy(dialog.aboutToShow), QSignalSpy(dialog.aboutToHide)
-    QMetaObject.invokeMethod(root.findChild(QObject, "advancedSettingsButton"), "click")
+    QMetaObject.invokeMethod(visual_child(root.contentItem(), "advancedSettingsButton"), "clicked")
     QTest.qWait(160)
     assert root.findChild(QObject, "advancedSettingsPage").property("visible")
     assert dialog.property("opened") and dialog.property("opacity") == 1
     assert showing.count() == hiding.count() == 0
     assert root.findChild(QObject, "settingsPage4").property("visible")
     assert root.findChild(QObject, "settingsPage5").property("visible")
-    back = root.findChild(QObject, "settingsOverviewBackButton")
-    assert back.property("visible")
-    assert back.property("navigation") and back.property("text") == "返回所有设置"
+    general = visual_child(root.contentItem(), "preferencesNav1")
+    assert general.property("visible") and general.property("text") == "通用"
     QTest.mouseClick(root, Qt.LeftButton, Qt.NoModifier,
-                     back.mapToScene(QPointF(back.width() / 2, back.height() / 2)).toPoint())
+                     general.mapToScene(QPointF(general.width() / 2, general.height() / 2)).toPoint())
     QTest.qWait(160)
     assert dialog.property("opened") and dialog.property("opacity") == 1
     assert showing.count() == hiding.count() == 0
@@ -143,7 +142,7 @@ def test_automatic_dictation_cleanup_switch_is_visible_and_only_changes_its_pref
     dialog = root.findChild(QObject, "runtimeSettingsDialog")
     QMetaObject.invokeMethod(dialog, "open")
     QTest.qWait(150)
-    QMetaObject.invokeMethod(root.findChild(QObject, "settingsAudioEntry"), "click")
+    QMetaObject.invokeMethod(visual_child(root.contentItem(), "settingsAudioEntry"), "clicked")
     QTest.qWait(80)
     scroll = root.findChild(QObject, "runtimeSettingsScroll").property("contentItem")
     scroll.setProperty("contentY", max(0, scroll.property("contentHeight") - scroll.height()))
@@ -188,7 +187,7 @@ def test_settings_form_navigation_preserves_configuration_and_live_voice(inline_
     scroll = root.findChild(QObject, "runtimeSettingsScroll")
     QMetaObject.invokeMethod(dialog, "open")
     QTest.qWait(150)
-    QMetaObject.invokeMethod(root.findChild(QObject, "settingsAudioEntry"), "click")
+    QMetaObject.invokeMethod(visual_child(root.contentItem(), "settingsAudioEntry"), "clicked")
     QTest.qWait(60)
     assert root.findChild(QObject, "settingsAudioGroup").property("visible")
     assert root.findChild(QObject, "settingsInputGroup").property("visible")
@@ -198,7 +197,7 @@ def test_settings_form_navigation_preserves_configuration_and_live_voice(inline_
     shots = Path(os.environ.get("MYTHLINK_SCREENSHOT_DIR", str(tmp_path)))
     shots.mkdir(parents=True, exist_ok=True)
     assert root.grabWindow().save(str(shots / f"settings-top-{size[0]}.png"))
-    QMetaObject.invokeMethod(root.findChild(QObject, "settingsOverviewBackButton"), "click")
+    QMetaObject.invokeMethod(visual_child(root.contentItem(), "preferencesNav1"), "clicked")
     QTest.qWait(60)
     flick = scroll.property("contentItem")
     flick.setProperty("contentY", max(0, flick.property("contentHeight") - flick.height()))
@@ -206,13 +205,13 @@ def test_settings_form_navigation_preserves_configuration_and_live_voice(inline_
     assert root.grabWindow().save(str(shots / f"settings-bottom-{size[0]}.png"))
     # Bottom controls remain reachable without moving the fixed completion bar.
     for name in ("advancedSettingsButton", "settingsApplyButton"):
-        control = root.findChild(QObject, name)
+        control = visual_child(root.contentItem(), name) or root.findChild(QObject, name)
         point = control.mapToScene(QPointF())
         assert 0 <= point.x() and point.x() + control.width() <= root.width()
         assert 0 <= point.y() and point.y() + control.height() <= root.height()
-    QMetaObject.invokeMethod(root.findChild(QObject, "advancedSettingsButton"), "click")
+    QMetaObject.invokeMethod(visual_child(root.contentItem(), "advancedSettingsButton"), "clicked")
     QTest.qWait(160)
-    QMetaObject.invokeMethod(root.findChild(QObject, "settingsOverviewBackButton"), "click")
+    QMetaObject.invokeMethod(visual_child(root.contentItem(), "preferencesNav1"), "clicked")
     QTest.qWait(160)
     assert flick.property("contentY") == 0
     QMetaObject.invokeMethod(root.findChild(QObject, "settingsApplyButton"), "click")

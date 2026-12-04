@@ -88,8 +88,8 @@ ApplicationWindow {
     property int currentPage: 0
     // Keep association features implemented, but hide their UI surfaces.
     readonly property bool associationUiVisible: false
-    readonly property var pageTitles: ["我的 Ring", "听写与编辑", "手势控制", "平面触控", "历史记录", "自动锁屏", "语音随记"]
-    property bool voiceNavigationExpanded: true
+    readonly property var pageTitles: ["我的 Ring", "听写与编辑", "手势控制", "平面触控", "历史记录", "自动锁屏", "录音", "待办", "备忘"]
+    readonly property bool voiceNotesPageActive: currentPage >= 6 && currentPage <= 8
     readonly property int sidebarWidth: 220
     // ApplicationWindow keeps content below the native traffic lights via its
     // safe-area padding; the two background surfaces extend behind them.
@@ -102,12 +102,14 @@ ApplicationWindow {
         }
     }
     function showVoice(history) {
-        voiceNavigationExpanded = true
         currentPage = history ? 4 : 1
         Qt.callLater(function() { mainPageScroll.contentItem.contentY = 0 })
     }
     function showPreferences(section) {
-        runtimeSettingsDialog.showSection(section)
+        showSettingsCategory(section === 0 ? "account" : section === 2 ? "help" : "general")
+    }
+    function showSettingsCategory(category) {
+        runtimeSettingsDialog.showCategory(category)
         runtimeSettingsDialog.open()
     }
     function showBrowserSetup(browser) {
@@ -126,19 +128,23 @@ ApplicationWindow {
             showAdvancedSettings(page)
             return
         }
+        if (page === 1 || page === 3) { showSettingsCategory("audio"); return }
+        if (page === 2) { showSettingsCategory("gesture"); return }
+        if (page === 6) { showSettingsCategory("permissions"); return }
         showPreferences(1)
         runtimeSettingsDialog.navigate(page)
     }
     function showAdvancedSettings(section) {
-        showPreferences(1)
-        runtimeSettingsDialog.navigate(0)
-        settingsOverview.expandedSection = "advanced"
+        showSettingsCategory("advanced")
         Qt.callLater(function() {
             var flick = runtimeSettingsScroll.contentItem
             flick.contentY = section === 5
                 ? Math.min(settingsOverview.advancedTextPosition,
                            Math.max(0, flick.contentHeight - flick.height)) : 0
         })
+    }
+    function showKeyboardSettings() {
+        showSettingsCategory("keyboard")
     }
     property color panel: uiTheme.surface
     property color panelAlt: uiTheme.subtle
@@ -275,7 +281,14 @@ ApplicationWindow {
         if (active) {
             appController.inlineInput.refreshInputMethodVersion()
             if (runtimeSettingsDialog.visible) appController.agent.refreshInstallation()
+            if (runtimeSettingsDialog.visible && ["keyboard", "keyboardAi"].includes(settingsOverview.expandedSection))
+                appController.inlineInput.keyboardPreferences.refresh()
         }
+    }
+
+    Connections {
+        target: appController.inlineInput
+        function onKeyboardSettingsRequested() { root.showKeyboardSettings() }
     }
 
     Connections {
@@ -646,6 +659,7 @@ ApplicationWindow {
         width: root.sidebarWidth
         anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.left: parent.left
         readonly property bool compact: height < 575
+        readonly property bool compactNotes: compact && appController.voiceNotesNavExpanded
         color: uiTheme.sidebar
         ColumnLayout {
             anchors.fill: parent; anchors.leftMargin: 20; anchors.rightMargin: 20
@@ -654,35 +668,89 @@ ApplicationWindow {
             spacing: sidebar.compact ? 4 : 8
             Image {
                 objectName: "mythlinkLogo"
-                Layout.topMargin: 8; Layout.bottomMargin: 16
+                Layout.topMargin: sidebar.compactNotes ? 2 : 8
+                Layout.bottomMargin: sidebar.compactNotes ? 8 : 16
                 Layout.preferredWidth: 168; Layout.preferredHeight: 32.6123
                 source: "../assets/figma/redesign-383-9247-brand.svg"
                 Accessible.name: "Mythlink"
             }
-            FigmaNavItem { objectName: "mainNav0"; Layout.fillWidth: true; text: "首页"; symbol: "home"; checked: root.currentPage === 0; onClicked: root.currentPage = 0 }
-            FigmaNavItem { objectName: "mainNav2"; Layout.fillWidth: true; text: "手势控制"; symbol: "gesture"; checked: root.currentPage === 2; onClicked: root.currentPage = 2 }
-            FigmaNavItem { objectName: "voiceNavigationGroup"; Layout.fillWidth: true; text: "语音输入"; symbol: "mic"; disclosure: true; expanded: root.voiceNavigationExpanded; onClicked: root.voiceNavigationExpanded = !root.voiceNavigationExpanded }
-            Item {
-                visible: root.voiceNavigationExpanded
-                Layout.fillWidth: true; Layout.preferredHeight: 92
+            Flickable {
+                id: navigationScroll
+                Layout.fillWidth: true; Layout.fillHeight: true
+                contentWidth: width; contentHeight: routes.implicitHeight
+                clip: true; boundsBehavior: Flickable.StopAtBounds
+                flickableDirection: Flickable.VerticalFlick
+                interactive: contentHeight > height
+                ScrollBar.vertical: PreferenceScrollBar { }
                 Column {
-                    anchors.fill: parent; spacing: 4
-                    FigmaNavItem { objectName: "mainNav1"; width: parent.width; text: "听写与编辑"; childRoute: true; checked: root.currentPage === 1; onClicked: root.showVoice(false) }
-                    FigmaNavItem { objectName: "mainNav4"; width: parent.width; text: "历史记录"; childRoute: true; checked: root.currentPage === 4; onClicked: root.showVoice(true) }
+                    id: routes
+                    width: navigationScroll.width
+                    spacing: sidebar.compact ? 4 : 8
+                    FigmaNavItem { objectName: "mainNav0"; width: routes.width; text: "首页"; symbol: "home"; checked: root.currentPage === 0; onClicked: root.currentPage = 0 }
+                    FigmaNavItem { objectName: "mainNav2"; width: routes.width; text: "手势控制"; symbol: "gesture"; checked: root.currentPage === 2; onClicked: root.currentPage = 2 }
+                    FigmaNavItem {
+                        objectName: "voiceNavigationGroup"
+                        width: routes.width; text: "语音输入"; symbol: "mic"
+                        disclosure: true; expanded: appController.voiceInputNavExpanded
+                        checked: !expanded && (root.currentPage === 1 || root.currentPage === 4)
+                        onClicked: appController.voiceInputNavExpanded = !expanded
+                    }
+                    Item {
+                        visible: appController.voiceInputNavExpanded
+                        width: routes.width; height: 92
+                        Column {
+                            anchors.fill: parent; spacing: 4
+                            FigmaNavItem { objectName: "mainNav1"; width: parent.width; text: "听写与编辑"; childRoute: true; checked: root.currentPage === 1; onClicked: root.showVoice(false) }
+                            FigmaNavItem { objectName: "mainNav4"; width: parent.width; text: "历史记录"; childRoute: true; checked: root.currentPage === 4; onClicked: root.showVoice(true) }
+                        }
+                        Image { source: "../assets/figma/redesign-383-9247-tree-ends-at-last-voice-child.svg" }
+                    }
+                    FigmaNavItem {
+                        objectName: "mainNav6"
+                        width: routes.width; text: "语音随记"
+                        iconAsset: "../assets/figma/icon-book.svg"
+                        disclosure: true; expanded: appController.voiceNotesNavExpanded
+                        busy: !!(voiceNotesPage.notes && voiceNotesPage.notes.syncing)
+                        Accessible.description: busy ? "正在同步戒指录音" : ""
+                        checked: root.voiceNotesPageActive && !expanded
+                        onClicked: {
+                            appController.voiceNotesNavExpanded = !expanded
+                            if (appController.voiceNotesNavExpanded && !root.voiceNotesPageActive) {
+                                root.currentPage = 7
+                            }
+                        }
+                    }
+                    Item {
+                        id: noteRoutes
+                        readonly property int rowHeight: sidebar.compact ? 36 : 44
+                        visible: appController.voiceNotesNavExpanded
+                        width: routes.width; height: noteLinks.implicitHeight
+                        Column {
+                            id: noteLinks
+                            width: parent.width; spacing: 4
+                            Repeater {
+                                model: [
+                                    { name: "voiceNotesNavTodo", page: 7 },
+                                    { name: "voiceNotesNavMemo", page: 8 },
+                                    { name: "voiceNotesNavRecordings", page: 6 }
+                                ]
+                                FigmaNavItem {
+                                    required property var modelData
+                                    objectName: modelData.name
+                                    width: parent.width; height: noteRoutes.rowHeight
+                                    text: root.pageTitles[modelData.page]; childRoute: true
+                                    checked: root.currentPage === modelData.page
+                                    onClicked: root.currentPage = modelData.page
+                                    Rectangle { x: 22; anchors.verticalCenter: parent.verticalCenter; width: 12; height: 1; color: "#A7AFBF" }
+                                }
+                            }
+                        }
+                        Rectangle { x: 22; y: 4; width: 1; height: parent.height - noteRoutes.rowHeight / 2 - y; color: "#A7AFBF" }
+                    }
+                    FigmaNavItem { objectName: "mainNav3"; width: routes.width; text: "平面触控"; symbol: "pointer"; checked: root.currentPage === 3; onClicked: root.currentPage = 3 }
+                    FigmaNavItem { objectName: "mainNav5"; width: routes.width; text: "自动锁屏"; symbol: "lock"; checked: root.currentPage === 5; onClicked: root.currentPage = 5 }
                 }
-                Image { x: 0; y: 0; source: "../assets/figma/redesign-383-9247-tree-ends-at-last-voice-child.svg" }
             }
-            FigmaNavItem {
-                objectName: "mainNav6"
-                Layout.fillWidth: true
-                text: "语音随记"
-                iconAsset: "../assets/figma/icon-book.svg"
-                checked: root.currentPage === 6
-                onClicked: root.currentPage = 6
-            }
-            FigmaNavItem { objectName: "mainNav3"; Layout.fillWidth: true; text: "平面触控"; symbol: "pointer"; checked: root.currentPage === 3; onClicked: root.currentPage = 3 }
-            FigmaNavItem { objectName: "mainNav5"; Layout.fillWidth: true; text: "自动锁屏"; symbol: "lock"; checked: root.currentPage === 5; onClicked: root.currentPage = 5 }
-            Item { Layout.fillHeight: true }
             Item {
                 objectName: "sidebarUtilityBar"
                 Layout.fillWidth: true; Layout.preferredHeight: 44
@@ -720,7 +788,7 @@ ApplicationWindow {
                 width: Math.max(200, parent.width - 220); spacing: 0
                 Label { height: (root.currentPage === 1 || root.currentPage === 2) ? 36 : implicitHeight; verticalAlignment: Text.AlignVCenter; text: root.pageTitles[root.currentPage]; color: uiTheme.text; font.pixelSize: 28; font.weight: Font.Bold }
                 Label {
-                    visible: root.currentPage !== 0 && root.currentPage !== 6
+                    visible: root.currentPage > 0 && root.currentPage < 6
                     height: (root.currentPage === 1 || root.currentPage === 2) ? 24 : implicitHeight
                     verticalAlignment: Text.AlignVCenter
                     width: parent.width; elide: Text.ElideRight
@@ -867,9 +935,21 @@ ApplicationWindow {
     }
 
     VoiceNotesPage {
+        id: voiceNotesPage
         parent: pageBody; anchors.fill: parent
         visible: root.currentPage === 6
         notes: appController.voiceNotes || null
+    }
+
+    VoiceMemosPage {
+        parent: pageBody; anchors.fill: parent
+        visible: root.currentPage === 7 || root.currentPage === 8
+        showTodos: root.currentPage === 7
+        notes: voiceNotesPage.notes
+        onSourceRequested: noteId => {
+            root.currentPage = 6
+            voiceNotesPage.openSource(noteId)
+        }
     }
 
         PreferencesDialog {
@@ -877,21 +957,39 @@ ApplicationWindow {
             objectName: "runtimeSettingsDialog"
             property int currentPage: 0
             property bool helpCenterOpen: false
-            readonly property var pageTitles: ["设置", "输入与控制", "手势说明", "麦克风与语音", "语音识别服务", "文本处理服务", "系统与权限", "应用快捷键", "微信快捷键设置", "离开锁屏"]
-            title: section === 0 ? accountPage.title : section === 2 ? "帮助" : pageTitles[currentPage]
+            categories: [
+                { key: "account", text: "账户", icon: "account", objectName: "preferencesNav0" },
+                { key: "general", text: "通用", icon: "preference-settings", objectName: "preferencesNav1" },
+                { key: "audio", text: "语音输入", icon: "mic", objectName: "settingsAudioEntry" },
+                { key: "keyboard", text: "键盘输入", icon: "keyboard", objectName: "settingsKeyboardInputEntry",
+                    available: appController.inlineInput.keyboardSettingsAvailable },
+                { key: "keyboardAi", text: "键盘 AI", icon: "operation", objectName: "keyboardAiSettingsButton",
+                    available: appController.inlineInput.keyboardSettingsAvailable },
+                { key: "gesture", text: "手势", icon: "gesture", objectName: "settingsGesturesEntry" },
+                { key: "advanced", text: "识别与模型", icon: "pointer", objectName: "advancedSettingsButton" },
+                { key: "firmware", text: "戒指", icon: "ring", objectName: "settingsFirmwareEntry" },
+                { key: "agent", text: "Agent", icon: "operation", objectName: "settingsAgentEntry" },
+                { key: "browser", text: "浏览器", icon: "wifi", objectName: "settingsBrowserEntry",
+                    available: Qt.platform.os === "osx" },
+                { key: "permissions", text: "系统与权限", icon: "lock", objectName: "settingsPermissionsEntry",
+                    available: Qt.platform.os === "osx" || appController.inlineInput.windowsInputMethodSetup },
+                { key: "records", text: "记录与导出", icon: "history", objectName: "settingsRecordsEntry" },
+                { key: "help", text: "帮助", icon: "preference-help", objectName: "preferencesNav2" }
+            ]
+            selectedCategory: section === 0 ? "account" : section === 2 ? "help" : settingsOverview.expandedSection
+            title: {
+                if (section === 0) return accountPage.title
+                if (section === 1 && currentPage === 7) return "应用快捷键"
+                if (section === 1 && currentPage === 8) return "微信快捷键设置"
+                return categories.find(category => category.key === selectedCategory)?.text || "设置"
+            }
             section: 1
-            showBack: section === 1 && currentPage !== 0
+            showBack: section === 1 && (currentPage === 7 || currentPage === 8)
             backObjectName: "settingsBackButton"
             closeObjectName: "settingsApplyButton"
             onBackRequested: goBack()
             onCloseRequested: applyAndClose()
-            onAccountRequested: showSection(0)
-            onHelpRequested: { showSection(2); helpCenterOpen = false }
-            onSettingsRequested: {
-                showSection(1)
-                settingsOverview.expandedSection = ""
-                navigate(0)
-            }
+            onCategoryRequested: category => showCategory(category)
             onClosed: {
                 appController.appGestures.recording = false
                 appController.inlineInput.permissions.cancelScreenPreview()
@@ -911,7 +1009,6 @@ ApplicationWindow {
                 appController.inlineInput.permissions.refreshScreenRecording()
             }
             function showSection(nextSection) {
-                // Keep the popup and dimmer mounted while changing pages.
                 if (opened && section === nextSection) return
                 saveCurrentEditor()
                 appController.appGestures.recording = false
@@ -921,40 +1018,31 @@ ApplicationWindow {
                 if (section === 0) {
                     accountPage.resetDraft()
                     if (visible) accountPage.focusEditor()
-                } else if (section === 1) {
-                    settingsOverview.expandedSection = ""
-                    navigate(0)
-                    if (visible) refreshStatus()
+                } else if (section === 1 && visible) refreshStatus()
+            }
+            function showCategory(category) {
+                if (category === "account" || category === "help") {
+                    showSection(category === "account" ? 0 : 2)
+                    helpCenterOpen = false
+                    return
                 }
+                const page = category === "gesture" ? 2 : 0
+                if (section === 1 && settingsOverview.expandedSection === category && currentPage === page) return
+                showSection(1)
+                navigate(page)
+                settingsOverview.expandedSection = category
+                if (category === "permissions" && Qt.platform.os === "osx")
+                    appController.inlineInput.permissions.refreshScreenRecording()
             }
             closePolicy: Popup.CloseOnEscape
-            readonly property bool deviceSettingsLocked:
-                appController.connected || appController.busy
-            function stage1Sensitivity(threshold) {
-                var safe = Math.max(0.001, Math.min(0.05, Number(threshold)))
-                return 1 + 9 * Math.log(0.05 / safe) / Math.log(50)
-            }
-            function thresholdForSensitivity(sensitivity) {
-                return 0.05 * Math.pow(0.02, (Number(sensitivity) - 1) / 9)
-            }
             function navigate(page) {
                 // A ScrollView is a focus scope and can retain its editor's
                 // focus. Focus the plain container so pending edits are saved.
                 saveCurrentEditor()
                 appController.appGestures.recording = false
-                if (page !== 6)
-                    appController.inlineInput.permissions.cancelScreenPreview()
-                // Former audio/input detail routes now land on the grouped form.
-                currentPage = page === 1 || page === 3 || page === 6 ? 0 : page
-                if (page === 6) settingsOverview.expandedSection = ""
-                if (page === 6 && Qt.platform.os === "osx")
-                    appController.inlineInput.permissions.refreshScreenRecording()
-                Qt.callLater(function() {
-                    var flick = runtimeSettingsScroll.contentItem
-                    flick.contentY = page === 6
-                        ? Math.min(settingsOverview.y + settingsOverview.permissionsPosition,
-                                   Math.max(0, flick.contentHeight - flick.height)) : 0
-                })
+                appController.inlineInput.permissions.cancelScreenPreview()
+                currentPage = page
+                Qt.callLater(function() { runtimeSettingsScroll.contentItem.contentY = 0 })
             }
             function goBack() {
                 if (currentPage === 0) close()
@@ -1004,8 +1092,8 @@ ApplicationWindow {
                     ScrollBar.vertical: PreferenceScrollBar {
                         parent: runtimeSettingsDialog.background
                         visible: runtimeSettingsDialog.section === 1 && size < 1
-                        x: runtimeSettingsDialog.width - 13; y: 107
-                        height: runtimeSettingsDialog.height - 143
+                        x: runtimeSettingsDialog.width - 13; y: runtimeSettingsDialog.topPadding
+                        height: runtimeSettingsScroll.height
                     }
                     ColumnLayout {
                         width: runtimeSettingsScroll.availableWidth
@@ -1018,15 +1106,18 @@ ApplicationWindow {
                             Layout.rightMargin: 12
                             visible: runtimeSettingsDialog.currentPage === 0
                             controller: appController
-                            settingsDialog: runtimeSettingsDialog
                             onBrowserSetupRequested: function(browser) { root.showBrowserSetup(browser) }
                             onDetailRequested: function(page) {
                                 if (page === 12) { runtimeSettingsDialog.close(); root.currentPage = 2 }
                                 else if (page === 9) { runtimeSettingsDialog.close(); root.currentPage = 5 }
-                                else if (page === 10 || page === 11) { runtimeSettingsDialog.close(); root.showVoice(page === 10); if (page === 11) Qt.callLater(function() { mainPageScroll.toggleHotwords() }) }
+                                else if (page === 10 || page === 11) {
+                                    runtimeSettingsDialog.close()
+                                    root.showVoice(page === 10)
+                                    if (page === 11) Qt.callLater(mainPageScroll.showHotwords)
+                                }
                                 else runtimeSettingsDialog.navigate(page)
                             }
-                            onAdvancedSettingsRequested: root.showAdvancedSettings(4)
+                            onAdvancedSettingsRequested: page => root.showAdvancedSettings(page)
                             onGpuSetupRequested: gpuInstallDialog.open()
                             onLogRequested: { runtimeSettingsDialog.saveCurrentEditor(); runtimeLogDialog.open() }
                             onVoiceHistoryRequested: { runtimeSettingsDialog.applyAndClose(); root.currentPage = 4 }

@@ -17,16 +17,17 @@ func openKeyboardSettings() async throws {
           FileManager.default.isReadableFile(atPath: dictionary.path)
     else { throw SourceSelectionFailure("已安装的 Mythlink 输入法没有键盘设置，请更新输入法。") }
 
+    let workspace = NSWorkspace.shared
+    let hostID = "com.proximic.voice"
+    guard let host = NSRunningApplication.runningApplications(withBundleIdentifier: hostID).first?.bundleURL
+        ?? workspace.urlForApplication(withBundleIdentifier: hostID),
+          let route = URL(string: "mythlink://settings/keyboard")
+    else { throw SourceSelectionFailure("找不到 MythLink 应用。") }
     let config = NSWorkspace.OpenConfiguration()
-    config.arguments = ["--keyboard-settings"]
     config.addsToRecentItems = false
     config.promptsUserIfNeeded = false
     config.allowsRunningApplicationSubstitution = false
-    let application = try await NSWorkspace.shared.openApplication(at: installed, configuration: config)
-    DistributedNotificationCenter.default().postNotificationName(
-        Notification.Name("com.proximic.inputmethod.ProxiMicVoice.showKeyboardPreferences"),
-        object: String(application.processIdentifier), userInfo: nil, deliverImmediately: true
-    )
+    _ = try await workspace.open([route], withApplicationAt: host, configuration: config)
 }
 
 func property(_ source: TISInputSource, _ key: CFString) -> AnyObject? {
@@ -213,10 +214,10 @@ struct InputMethodAdmin {
             let modeID = productID + ".dictation"
             guard let source = sources().first(where: {
                 property($0, kTISPropertyInputSourceID) as? String == modeID
-            }) else { fail("未找到 Mythlink，请先在输入法设置中安装组件") }
+            }) else { fail("未找到 MythLink输入法，请先在输入法设置中安装组件") }
             guard property(source, kTISPropertyInputSourceIsEnabled) as? Bool == true,
                   property(source, kTISPropertyInputSourceIsSelectCapable) as? Bool == true else {
-                fail("Mythlink 尚未启用，请在系统键盘设置中添加输入法")
+                fail("MythLink输入法尚未启用，请在系统键盘设置中添加")
             }
             // Re-selecting an active IME can reset composition in some clients.
             if property(source, kTISPropertyInputSourceIsSelected) as? Bool != true {
@@ -262,7 +263,7 @@ struct InputMethodAdmin {
             } catch { failInstall(error.localizedDescription) }
         case "disable":
             guard !sources().contains(where: { property($0, kTISPropertyInputSourceIsSelected) as? Bool == true }) else {
-                fail("请先手动切回系统拼音或其他输入法，再卸载 Mythlink。")
+                fail("请先手动切回系统拼音或其他输入法，再卸载 MythLink输入法。")
             }
             for source in sources().reversed() {
                 if property(source, kTISPropertyInputSourceIsEnabled) as? Bool == true {

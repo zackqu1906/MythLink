@@ -58,7 +58,7 @@ class PreviewWaitState:
             reason = "主机通信已启动，但尚未收到输入法组件连接。" + connection_status
         elif not ready:
             stage = "waiting_client"
-            reason = "输入法组件已连接，但没有就绪的输入会话；请手动选中 Mythlink 语音并点入目标文本框。"
+            reason = "输入法组件已连接，但没有就绪的输入会话。请手动选中 MythLink输入法并点入目标文本框。"
         elif application not in TARGET_APPLICATIONS:
             stage = "wrong_application"
             reason = f"输入法会话已就绪，但当前应用是 {application or '未知应用'}；正在等待 Codex 或微信输入框。"
@@ -190,7 +190,7 @@ def main() -> int:
 
     preparation.timeout.connect(poll)
     print("请先退出正在运行的主程序，避免同一输入法连接两个 ASR 主机。", flush=True)
-    print(f"准备时间 {max(1, args.delay)} 秒；手动选择“Mythlink 语音”，切到 Codex 普通消息框或微信文件传输助手输入框。", flush=True)
+    print(f"准备时间 {max(1, args.delay)} 秒。手动选择“MythLink输入法”，切到 Codex 普通消息框或微信文件传输助手输入框。", flush=True)
     print("下划线、操作条和文字读写均来自真实输入法组件；仅 ASR 由脚本模拟。", flush=True)
     print("有下划线时点击操作条的编辑按钮确认本句为指令，Esc 可取消。F8 等旧转换按键已移除；定稿后按历史操作模式操作。", flush=True)
     print("脚本不会选择输入法、模拟按键、按回车或点发送。", flush=True)

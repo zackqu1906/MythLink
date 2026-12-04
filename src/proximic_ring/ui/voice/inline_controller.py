@@ -20,6 +20,7 @@ from ..permissions.mac_permissions_controller import MacPermissionsController
 from .input_source_activation import INPUT_ACTIVATION_TIMEOUT_MS, InputSourceActivation, warm_input_method
 from .gesture_source_activation import GestureSourceActivation
 from .input_source_return import InputSourceReturn
+from .keyboard_input_settings import KeyboardInputSettings
 
 
 DEFAULT_HISTORY_ACTION_MODE = "system_retry"
@@ -35,10 +36,11 @@ class InlineInputController(QObject):
     _received = Signal(object)
     _installationFinished = Signal(str, object)
     _inputMethodChecked = Signal(object)
-    _keyboardSettingsOpened = Signal(str)
+    keyboardSettingsRequested = Signal()
     editIntentConfirmed = Signal(int)
     editRequested = Signal(object, str, str, object)
     dictationPreviewEvent = Signal(object)
+    keyboardPolishEvent = Signal(object)
     polishRequested = Signal(object, str, object)
     audioEndRequested = Signal()
     interrupted = Signal()
@@ -59,6 +61,7 @@ class InlineInputController(QObject):
         self._permissions = MacPermissionsController(self, enabled=self._enabled and not self._windows)
         self._permissions.diagnostic.connect(self.diagnostic.emit)
         self._closed = False
+        self._keyboard_polish_sources = None
         self.stroke_mode = False
         self.stroke_target = None  # (transport epoch, native client, stroke session)
         self.stroke_context = None  # Verified text before the caret after the last stroke commit.
@@ -108,8 +111,7 @@ class InlineInputController(QObject):
         self._installing = False
         self._input_method_version = dict(state="unknown", text="版本待确认", current=False, detail="")
         self._keyboard_settings_available = False
-        self._keyboard_settings_error = ""
-        self._keyboard_settings_opening = False
+        self._keyboard_preferences = KeyboardInputSettings(self)
         self._installation_message = ""
         self._install_settings = getattr(parent, "_settings", None)
         self._last_install_report = {}
@@ -124,7 +126,6 @@ class InlineInputController(QObject):
         self._check_input_method_again = False
         self._inputMethodChecked.connect(self._input_method_checked)
         self._installationFinished.connect(self._installation_finished)
-        self._keyboardSettingsOpened.connect(self._keyboard_settings_opened)
         self._reply_stage = ""
         from .input_source_activation import WindowsInputSourceActivation
         self._source_switch_factory = source_switch_factory or (WindowsInputSourceActivation if self._windows else InputSourceActivation)
@@ -223,9 +224,9 @@ class InlineInputController(QObject):
     def keyboardSettingsAvailable(self):
         return self._keyboard_settings_available
 
-    @Property(str, notify=changed)
-    def keyboardSettingsError(self):
-        return self._keyboard_settings_error
+    @Property(QObject, constant=True)
+    def keyboardPreferences(self):
+        return self._keyboard_preferences
 
     @Property(bool, constant=True)
     def windowsInputMethodSetup(self):
@@ -347,7 +348,7 @@ class InlineInputController(QObject):
                 if result.get("activation_pending"):
                     message = _PENDING_ACTIVATION_MESSAGE
                 elif result.get("input_source_restore_error"):
-                    message = "已安装并启用，但未能自动恢复输入法 [IME-RESTORE]。请点入文本框后触发开始语音手势，或从菜单栏选择 Mythlink。"
+                    message = "已安装并启用，但未能自动恢复输入法 [IME-RESTORE]。请点入文本框后触发开始语音手势，或从菜单栏选择 MythLink输入法。"
                 elif result.get("input_source_restored"):
                     message = "已安装并启用，已恢复 Mythlink 输入法。"
                 elif result.get("input_source_switched"):
@@ -385,30 +386,8 @@ class InlineInputController(QObject):
 
     @Slot()
     def openKeyboardSettings(self):
-        if not self._keyboard_settings_available or self._keyboard_settings_opening or self._installing or self._closed:
-            return
-        self._keyboard_settings_opening = True
-
-        def open_settings():
-            from ...voice.ime.input_method_install import InputMethodInstaller
-            error = ""
-            try:
-                InputMethodInstaller().open_keyboard_settings()
-            except (OSError, RuntimeError) as exc:
-                error = "无法打开键盘设置。" + str(exc)
-            try:
-                self._keyboardSettingsOpened.emit(error)
-            except RuntimeError:
-                pass  # The window may have closed while opening the native settings.
-
-        threading.Thread(target=open_settings, name="MythlinkKeyboardSettings", daemon=True).start()
-
-    @Slot(str)
-    def _keyboard_settings_opened(self, error):
-        self._keyboard_settings_opening = False
-        if self._keyboard_settings_error != error:
-            self._keyboard_settings_error = error
-            self.changed.emit()
+        if self._keyboard_settings_available and not self._installing and not self._closed:
+            self.keyboardSettingsRequested.emit()
 
     def _routing_version_error(self, mode):
         if not self._windows:
@@ -539,6 +518,31 @@ class InlineInputController(QObject):
         return DesktopTargetRef(0, 0, str(self._view.get("application", "")),
                                 process_name=str(self._view.get("application", "")),
                                 accessibility_id=f"ime:{self._epoch}:{self._client_id}")
+
+    def keyboard_polish_target(self, epoch, client_id):
+        if (self._closed or self._windows or not self.enabled or not self.ready or not self._bridge
+                or not client_id or (epoch, client_id) != (self._epoch, self._client_id) or epoch != self._bridge.epoch
+                or self._begin_origin is not None or self._awaiting_settlement()
+                or self._view.get("has_composition") or self.stroke_mode):
+            return False
+        if not self.keyboardPreferences.polish_enabled():
+            return False
+        foreground = self._foreground_identity()
+        if foreground is None or foreground[0] != self._view.get("application"):
+            return False
+        from ...voice.ime.system_input_source import BUNDLE_ID, SystemInputSources
+
+        try:
+            if self._keyboard_polish_sources is None:
+                self._keyboard_polish_sources = SystemInputSources()
+            return self._keyboard_polish_sources.current() in {BUNDLE_ID, BUNDLE_ID + ".dictation"}
+        except Exception:
+            return False
+
+    def send_keyboard_polish_result(self, epoch, client_id, request_id, suggestions):
+        if self.keyboard_polish_target(epoch, client_id):
+            self._bridge.send(dict(type="keyboard_polish_result", epoch=epoch, client_id=client_id,
+                                   request_id=request_id, suggestions=suggestions))
 
     def history_application(self):
         """Resolve a display owner without changing the IME's target identity."""
@@ -1604,6 +1608,11 @@ class InlineInputController(QObject):
         if kind in {"dictation_preview_requested", "dictation_preview_state"}:
             if message.get("epoch") == self._epoch:
                 self.dictationPreviewEvent.emit(message)
+            return
+        if kind in {"keyboard_polish_request", "keyboard_polish_cancel"}:
+            if (self._epoch and self._client_id and message.get("epoch") == self._epoch
+                    and message.get("client_id") == self._client_id):
+                self.keyboardPolishEvent.emit(message)
             return
         if kind == 'clipboard_offer_state':
             if message.get('epoch') == self._epoch:

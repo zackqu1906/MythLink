@@ -6,17 +6,26 @@ ColumnLayout {
     id: page
     objectName: "voiceNotesPage"
     property var notes
-    property string expandedId: ""
+    property string sourceId: ""
+    readonly property var entries: notes ? notes.entries : []
     spacing: 12
 
     FigmaTheme { id: theme }
+
+    function openSource(noteId) {
+        sourceId = noteId
+        Qt.callLater(() => {
+            const index = entries.findIndex(entry => entry.id === sourceId)
+            if (index >= 0) list.positionViewAtIndex(index, ListView.Beginning)
+        })
+    }
 
     RowLayout {
         id: syncActions
         readonly property string message: page.notes ? page.notes.statusMessage : ""
         readonly property bool canRetry: page.notes ? page.notes.canRetry : false
-        Layout.fillWidth: true
         visible: !!message || canRetry
+        Layout.fillWidth: true
         spacing: 12
         UiNotice {
             objectName: "voiceNotesStatus"
@@ -40,7 +49,7 @@ ColumnLayout {
         Layout.fillHeight: true
         spacing: 12
         clip: true
-        model: page.notes ? page.notes.entries : []
+        model: page.entries
         ScrollBar.vertical: PreferenceScrollBar { }
 
         Label {
@@ -59,13 +68,13 @@ ColumnLayout {
             id: entry
             objectName: "voiceNotesEntry"
             required property var modelData
-            readonly property bool expanded: page.expandedId === modelData.id
+            readonly property bool sourceSelected: page.sourceId === modelData.id
             readonly property bool playing: page.notes && page.notes.playingId === modelData.id
             readonly property string playbackError: page.notes && page.notes.playbackErrorId === modelData.id
                 ? page.notes.playbackError : ""
             width: list.width
             height: content.implicitHeight + 40
-            radius: 12; color: theme.surface; border.color: theme.line
+            radius: 12; color: theme.surface; border.color: entry.sourceSelected ? theme.primary : theme.line
 
             ColumnLayout {
                 id: content
@@ -99,36 +108,12 @@ ColumnLayout {
                         ToolTip.text: Accessible.name
                         onClicked: page.notes.playRecording(entry.modelData.id)
                     }
-                    FigmaAction {
-                        objectName: "voiceNotesTranscriptButton"
-                        visible: !!entry.modelData.transcript
-                        text: entry.expanded ? "收起转写" : "查看转写"
-                        quiet: true
-                        implicitHeight: 28; leftPadding: 8; rightPadding: 8
-                        onClicked: page.expandedId = entry.expanded ? "" : entry.modelData.id
-                    }
                 }
 
-                Label {
-                    objectName: "voiceNotesSummary"
-                    Layout.fillWidth: true
-                    visible: !!entry.modelData.summary || (!entry.expanded && !!entry.modelData.transcript)
-                    text: entry.modelData.summary || entry.modelData.transcript || ""
-                    color: theme.text; font.family: theme.family; font.pixelSize: 16
-                    textFormat: Text.PlainText; wrapMode: Text.Wrap
-                    maximumLineCount: entry.modelData.summary ? 2147483647 : 3
-                    elide: entry.modelData.summary ? Text.ElideNone : Text.ElideRight
-                }
-
-                Rectangle {
-                    Layout.fillWidth: true; Layout.preferredHeight: 1
-                    visible: entry.expanded && !!entry.modelData.summary && !!entry.modelData.transcript
-                    color: theme.line
-                }
                 TextEdit {
                     objectName: "voiceNotesTranscript"
                     Layout.fillWidth: true
-                    visible: entry.expanded && !!entry.modelData.transcript
+                    visible: !!entry.modelData.transcript
                     text: entry.modelData.transcript || ""
                     readOnly: true; selectByMouse: true
                     color: theme.text; font.family: theme.family; font.pixelSize: 14
@@ -137,14 +122,26 @@ ColumnLayout {
                     Accessible.name: "录音转写"
                 }
 
-                Label {
-                    objectName: "voiceNotesEntryStatus"
+                RowLayout {
                     Layout.fillWidth: true
-                    visible: !!text
-                    text: [entry.playbackError, entry.modelData.error || entry.modelData.status].filter(Boolean).join("\n")
-                    color: entry.playbackError || entry.modelData.error ? theme.warning : theme.muted
-                    font.family: theme.family; font.pixelSize: 13
-                    textFormat: Text.PlainText; wrapMode: Text.Wrap
+                    visible: !!entryStatus.text
+                    Label {
+                        id: entryStatus
+                        objectName: "voiceNotesEntryStatus"
+                        Layout.fillWidth: true
+                        text: [entry.playbackError, entry.modelData.error || entry.modelData.status].filter(Boolean).join("\n")
+                        color: entry.playbackError || entry.modelData.error ? theme.warning : theme.muted
+                        font.family: theme.family; font.pixelSize: 13
+                        textFormat: Text.PlainText; wrapMode: Text.Wrap
+                    }
+                    FigmaAction {
+                        objectName: "voiceNotesRetryRecording"
+                        visible: !!entry.modelData.error
+                        text: "重试"; quiet: true
+                        implicitHeight: 28; leftPadding: 8; rightPadding: 8
+                        Accessible.name: "重试这条录音"
+                        onClicked: page.notes.retryRecording(entry.modelData.id)
+                    }
                 }
             }
         }

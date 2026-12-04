@@ -36,15 +36,15 @@ func enableVoiceInputSources(productID: String, readSources: () -> [InstallableI
     for identifier in [productID, modeID] {
         let sources = readSources()
         if identifier == modeID, sources.contains(where: { $0.id == productID && !$0.enabled }) {
-            throw SourceEnablePending("正在等待系统启用 Mythlink 语音模式的父输入源。")
+            throw SourceEnablePending("正在等待系统启用 MythLink输入法的父输入源。")
         }
         guard let source = sources.first(where: { $0.id == identifier }) else {
             if identifier == productID { continue } // Still require the exact mode below.
-            throw SourceEnablePending("系统尚未列出 Mythlink 语音模式。")
+            throw SourceEnablePending("系统尚未列出 MythLink输入法。")
         }
         if !source.enabled {
             guard source.enableCapable else {
-                throw SourceEnablePending("请在系统键盘设置中添加 Mythlink 语音。")
+                throw SourceEnablePending("请在系统键盘设置中添加 MythLink输入法。")
             }
             try enable(identifier)
         }
@@ -52,7 +52,7 @@ func enableVoiceInputSources(productID: String, readSources: () -> [InstallableI
     let confirmed = readSources()
     guard confirmed.contains(where: { $0.id == modeID && $0.enabled && $0.selectable }),
           !confirmed.contains(where: { $0.id == productID && !$0.enabled }) else {
-        throw SourceEnablePending("系统尚未确认 Mythlink 语音模式可切换。")
+        throw SourceEnablePending("系统尚未确认 MythLink输入法可切换。")
     }
 }
 
@@ -95,7 +95,7 @@ func restoreUpdateSource(_ handoff: UpdateSourceHandoff, voiceIDs: Set<String>,
     }
     try select(handoff.originalSource)
     guard currentSource() == handoff.originalSource else {
-        throw SourceSelectionFailure("安装已完成，但系统尚未恢复 Mythlink 输入法；可手动选择或触发开始语音手势切入")
+        throw SourceSelectionFailure("安装已完成。系统尚未恢复 MythLink输入法，可手动选择或触发开始语音手势切入")
     }
     return true
 }

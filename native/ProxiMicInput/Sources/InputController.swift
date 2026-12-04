@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import InputMethodKit
 import Carbon
 
@@ -93,7 +94,7 @@ final class IMEService {
     func inactiveState(requestID: String? = nil, lifecycleEvent: String = "inactive") {
         var state: [String: Any] = ["type": "state", "ready": false, "phase": "idle", "client_id": "",
                                     "utterance_id": "", "application": "", "revision": 0,
-                                    "edit_requested": false, "raw": "", "error": "请手动选中 Mythlink 语音输入法并进入文本框",
+                                    "edit_requested": false, "raw": "", "error": "请手动选中 MythLink输入法并进入文本框",
                                     "lifecycle_event": lifecycleEvent, "has_composition": false,
                                     "original": "", "selection": [0, 0], "context_complete": false,
                                     "capabilities": ["marked_text": false, "context_complete": false,
@@ -303,6 +304,7 @@ final class ProxiMicInputController: IMKInputController {
     private var activationLease: UInt64 = 0
     private let activationSenders = InputActivationSenders()
     private var activationApplication = ""
+    private var activationPID: pid_t = 0
     private var ownsActivation: Bool { IMEService.shared.activation.owns(self, activationLease) }
     private let panel = ActionPanel()
     var makeKeyboardSession: (() -> RimeSession?)?
@@ -311,7 +313,23 @@ final class ProxiMicInputController: IMKInputController {
     private var rimeSchema: RimeSchema?
     private var rimeComposition: RimeComposition?
     private var rimePanel: RimeCandidatePanel?
+    private var rimeShiftTap = RimeShiftTap()
     private var rimeWriteInProgress = false
+    var sendKeyboardPolishForTesting: (([String: Any]) -> Void)?
+    private struct KeyboardPhrase {
+        let id = UUID().uuidString
+        let committedAt = ProcessInfo.processInfo.systemUptime
+        let range: NSRange
+        let text: String
+        var caret: NSRange { NSRange(location: NSMaxRange(range), length: 0) }
+    }
+    private var keyboardPolishPhrase: KeyboardPhrase?
+    private var keyboardPolishRequestID: String?
+    private var keyboardPolishSuggestions: [String] = []
+    private var keyboardPolishPanel: RimeCandidatePanel?
+    private var keyboardPolishTimer: Timer?
+    private var keyboardPolishGeneration = 0
+    private var keyboardPolishField: AXUIElement?
     private var strokePanel: StrokeCandidatePanel?
     private var strokeCode = ""
     private var strokeCandidates: [String] = []
@@ -548,6 +566,7 @@ final class ProxiMicInputController: IMKInputController {
         })
         guard service.activation.owns(self, lease) else { return }
         adapter = nextAdapter
+        activationPID = foregroundPID
         currentClientID = UUID().uuidString
         activated = true
         lastLifecycleEvent = "activate"
@@ -613,7 +632,12 @@ final class ProxiMicInputController: IMKInputController {
         super.inputControllerWillClose()
     }
 
-    override func hidePalettes() { panel.hide(); strokePanel?.hide(); rimePanel?.hide() }
+    override func hidePalettes() {
+        panel.hide()
+        strokePanel?.hide()
+        rimePanel?.hide()
+        stopKeyboardPolish()
+    }
 
     override func menu() -> NSMenu! {
         guard rimeConfigured else { return super.menu() }
@@ -637,8 +661,15 @@ final class ProxiMicInputController: IMKInputController {
     static func showRimePreferences() {
         guard RimeSession.isConfigured else { return }
         DispatchQueue.main.async {
+            let workspace = NSWorkspace.shared
+            let hostID = "com.proximic.voice"
+            guard let host = NSRunningApplication.runningApplications(withBundleIdentifier: hostID).first?.bundleURL
+                ?? workspace.urlForApplication(withBundleIdentifier: hostID),
+                  let route = URL(string: "mythlink://settings/keyboard") else { return }
             IMEService.shared.activeController?.finishRime()
-            RimeKeyboardPreferencesWindow.shared.present()
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.addsToRecentItems = false
+            workspace.open([route], withApplicationAt: host, configuration: configuration)
         }
     }
 
@@ -650,11 +681,14 @@ final class ProxiMicInputController: IMKInputController {
 
     private func changeRimeMode(to mode: RimeKeyboardMode) {
         guard mode != RimeKeyboardMode.current else { return }
+        stopKeyboardPolish()
         finishRime()
         RimeKeyboardMode.current = mode
     }
 
     private func discardRime() {
+        stopKeyboardPolish()
+        rimeShiftTap = RimeShiftTap()
         rimeComposition = nil
         rimeSession?.clear()
         rimePanel?.hide()
@@ -663,21 +697,276 @@ final class ProxiMicInputController: IMKInputController {
     private func finishRime() {
         guard rimeComposition != nil, let rimeSession, let adapter,
               activated, ownsActivation, !isWriting else { return }
-        showRimeResult(rimeSession.finish(), in: adapter)
+        showRimeResult(rimeSession.finish(), in: adapter, keyboardCommit: false)
+    }
+
+    private func sendKeyboardPolish(_ message: [String: Any]) {
+        if let sendKeyboardPolishForTesting { sendKeyboardPolishForTesting(message) }
+        else { IMEService.shared.send(message) }
+    }
+
+    private func stopKeyboardPolish(keepPhrase: Bool = false) {
+        keyboardPolishGeneration &+= 1
+        let pending = keyboardPolishSuggestions.isEmpty ? keyboardPolishRequestID : nil
+        keyboardPolishRequestID = nil
+        keyboardPolishSuggestions = []
+        keyboardPolishField = nil
+        if !keepPhrase { keyboardPolishPhrase = nil }
+        keyboardPolishTimer?.invalidate()
+        keyboardPolishTimer = nil
+        keyboardPolishPanel?.choose = nil
+        keyboardPolishPanel?.hide()
+        if let pending {
+            sendKeyboardPolish(["type": "keyboard_polish_cancel", "request_id": pending, "client_id": currentClientID])
+        }
+    }
+
+    private func keyboardPolishTargetIsCurrent(_ adapter: NativeInputClient) -> Bool {
+        let service = IMEService.shared
+        guard RimeKeyboardPreferences.keyboardPolishEnabled,
+              service.epoch != nil || sendKeyboardPolishForTesting != nil,
+              activated, ownsActivation, self.adapter === adapter, !activationApplication.isEmpty,
+              RimeKeyboardMode.current != .english, !IsSecureEventInputEnabled(),
+              let front = service.inputContextForeground() else { return false }
+        return front.pid == activationPID && front.application == activationApplication
+    }
+
+    private var keyboardPolishSupportsDirectReplacement: Bool { activationApplication == "com.apple.TextEdit" }
+
+    private func keyboardPolishFocusedField() -> AXUIElement? {
+        guard AXIsProcessTrusted() else { return nil }
+        let app = AXUIElementCreateApplication(activationPID)
+        AXUIElementSetMessagingTimeout(app, 0.1)
+        var focus: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focus) == .success,
+              let focus, CFGetTypeID(focus) == AXUIElementGetTypeID() else { return nil }
+        let element = focus as! AXUIElement
+        AXUIElementSetMessagingTimeout(element, 0.1)
+        return element
+    }
+
+    private func keyboardPolishFieldIsSafe(_ element: AXUIElement?, matching saved: AXUIElement?) -> Bool {
+        if let saved { guard let element, CFEqual(element, saved) else { return false } }
+        guard let element else { return keyboardPolishSupportsDirectReplacement || sendKeyboardPolishForTesting != nil }
+        var subrole: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole)
+        guard status == .success || status == .noValue || status == .attributeUnsupported,
+              (subrole as? String) != kAXSecureTextFieldSubrole else { return false }
+        if keyboardPolishSupportsDirectReplacement { return true }
+        var writable = DarwinBoolean(false)
+        return AXUIElementIsAttributeSettable(element, kAXSelectedTextRangeAttribute as CFString, &writable) == .success
+            && writable.boolValue
+    }
+
+    private func keyboardPolishCommitStart(_ adapter: NativeInputClient, replacingMark: Bool) -> Int? {
+        guard keyboardPolishTargetIsCurrent(adapter) else { return nil }
+        let range = replacingMark ? adapter.client.markedRange() : adapter.client.selectedRange()
+        guard isValidRange(range), replacingMark ? range.length > 0 : range.length == 0 else { return nil }
+        return range.location
+    }
+
+    private func stageKeyboardPolish(_ text: String, at location: Int) {
+        let range = NSRange(location: location, length: text.utf16.count)
+        guard isValidRange(range), (1...160).contains(range.length) else { keyboardPolishPhrase = nil; return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let preceding = keyboardPolishPhrase, NSMaxRange(preceding.range) == location,
+           now - preceding.committedAt < 5, preceding.range.length + range.length <= 160 {
+            keyboardPolishPhrase = KeyboardPhrase(range: NSRange(location: preceding.range.location,
+                length: preceding.range.length + range.length), text: preceding.text + text)
+        } else {
+            keyboardPolishPhrase = KeyboardPhrase(range: range, text: text)
+        }
+        keyboardPolishTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            self.checkKeyboardPolishIdle()
+        }
+        keyboardPolishTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func keyboardPolishCaretMatches(_ phrase: KeyboardPhrase, in adapter: NativeInputClient) -> Bool {
+        guard permitsContextKey, keyboardPolishPhrase?.id == phrase.id, keyboardPolishTargetIsCurrent(adapter) else { return false }
+        let marked = adapter.client.markedRange()
+        guard !isValidRange(marked) || marked.length == 0 else { return false }
+        return adapter.client.selectedRange() == phrase.caret && keyboardPolishPhrase?.id == phrase.id
+            && keyboardPolishTargetIsCurrent(adapter)
+    }
+
+    private func keyboardPolishTextMatches(_ phrase: KeyboardPhrase, in adapter: NativeInputClient) -> Bool {
+        guard keyboardPolishCaretMatches(phrase, in: adapter),
+              let text = adapter.readIMKText(in: phrase.range), text.utf16.elementsEqual(phrase.text.utf16) else { return false }
+        return keyboardPolishCaretMatches(phrase, in: adapter)
+    }
+
+    private func checkKeyboardPolishIdle() {
+        guard let phrase = keyboardPolishPhrase, let adapter else { stopKeyboardPolish(); return }
+        let generation = keyboardPolishGeneration
+        let age = ProcessInfo.processInfo.systemUptime - phrase.committedAt
+        guard age < 12, keyboardPolishCaretMatches(phrase, in: adapter) else {
+            if keyboardPolishGeneration == generation { stopKeyboardPolish() }
+            return
+        }
+        guard age >= 1, keyboardPolishRequestID == nil else { return }
+        guard phrase.text.unicodeScalars.filter({ $0.properties.isAlphabetic }).count >= 4 else {
+            keyboardPolishTimer?.invalidate()
+            keyboardPolishTimer = nil
+            return
+        }
+        let field = keyboardPolishFocusedField()
+        guard keyboardPolishFieldIsSafe(field, matching: nil), keyboardPolishTextMatches(phrase, in: adapter) else {
+            if keyboardPolishGeneration == generation { stopKeyboardPolish() }
+            return
+        }
+        let contextLimit = 120
+        let beforeStart = max(0, phrase.range.location - contextLimit)
+        let beforeRange = NSRange(location: beforeStart, length: phrase.range.location - beforeStart)
+        let length = adapter.client.length()
+        let afterRange = NSRange(location: phrase.caret.location,
+            length: length >= phrase.caret.location ? min(contextLimit, length - phrase.caret.location) : 0)
+        guard keyboardPolishCaretMatches(phrase, in: adapter) else { return }
+        let before = adapter.readIMKText(in: beforeRange) ?? ""
+        guard keyboardPolishCaretMatches(phrase, in: adapter) else { return }
+        let after = adapter.readIMKText(in: afterRange) ?? ""
+        guard keyboardPolishTextMatches(phrase, in: adapter), keyboardPolishGeneration == generation else { return }
+        keyboardPolishField = field
+        keyboardPolishRequestID = phrase.id
+        sendKeyboardPolish(["type": "keyboard_polish_request", "client_id": currentClientID, "request_id": phrase.id,
+            "text": phrase.text, "context_before": before, "context_after": after])
+    }
+
+    private func showKeyboardPolishResult(_ message: [String: Any], in adapter: NativeInputClient) {
+        guard let phrase = keyboardPolishPhrase, keyboardPolishRequestID == phrase.id,
+              message["request_id"] as? String == phrase.id, keyboardPolishSuggestions.isEmpty else { return }
+        let generation = keyboardPolishGeneration
+        var suggestions: [String] = []
+        for option in (message["suggestions"] as? [String] ?? []).prefix(3) {
+            let text = option.trimmingCharacters(in: .whitespacesAndNewlines)
+            if (1...160).contains(text.utf16.count), text != phrase.text, !suggestions.contains(text),
+               !text.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) {
+                suggestions.append(text)
+            }
+        }
+        guard !suggestions.isEmpty, keyboardPolishFieldIsSafe(keyboardPolishFocusedField(), matching: keyboardPolishField),
+              keyboardPolishTextMatches(phrase, in: adapter), keyboardPolishGeneration == generation else {
+            if keyboardPolishGeneration == generation { keyboardPolishRequestID = nil; stopKeyboardPolish() }
+            return
+        }
+        var actual = unspecifiedRange
+        let caret = adapter.client.firstRect(forCharacterRange: phrase.caret, actualRange: &actual)
+        let level = adapter.client.windowLevel()
+        guard actual == phrase.caret, keyboardPolishCaretMatches(phrase, in: adapter), keyboardPolishGeneration == generation else {
+            if keyboardPolishGeneration == generation { keyboardPolishRequestID = nil; stopKeyboardPolish() }
+            return
+        }
+        let panel = keyboardPolishPanel ?? RimeCandidatePanel()
+        keyboardPolishPanel = panel
+        panel.choose = { [weak self] index in _ = self?.applyKeyboardPolish(index, requestID: phrase.id) }
+        let preview = RimeComposition(text: "", selection: NSRange(location: 0, length: 0), candidates: suggestions,
+            candidateLabels: suggestions.indices.map { "⌥\($0 + 1)" }, highlightedIndex: -1)
+        panel.update(preview, caret: caret, clientLevel: level, forceVertical: true)
+        if panel.isVisible { keyboardPolishSuggestions = suggestions }
+        else { keyboardPolishRequestID = nil; stopKeyboardPolish() }
+    }
+
+    private func applyKeyboardPolish(_ index: Int, requestID: String) -> Bool {
+        guard let phrase = keyboardPolishPhrase, phrase.id == requestID, keyboardPolishRequestID == requestID,
+              let adapter, keyboardPolishSuggestions.indices.contains(index) else { return false }
+        let generation = keyboardPolishGeneration
+        let text = keyboardPolishSuggestions[index]
+        let field = keyboardPolishField
+        guard keyboardPolishFieldIsSafe(keyboardPolishFocusedField(), matching: field),
+              keyboardPolishTextMatches(phrase, in: adapter), keyboardPolishGeneration == generation else {
+            if keyboardPolishGeneration == generation { stopKeyboardPolish() }
+            return false
+        }
+        stopKeyboardPolish()
+        isWriting = true
+        rimeWriteInProgress = true
+        defer {
+            rimeWriteInProgress = false
+            isWriting = false
+            drainDeferredMessages()
+        }
+        let writeGeneration = keyboardPolishGeneration
+        func ownsTarget() -> Bool {
+            keyboardPolishGeneration == writeGeneration && keyboardPolishTargetIsCurrent(adapter)
+        }
+        var replacement = phrase.range
+        if !keyboardPolishSupportsDirectReplacement {
+            // Some editors ignore explicit IMK replacement ranges. Require an
+            // exact native selection and a matching IMK readback before writing.
+            let driver = makeSelectionDriver(activationPID, activationApplication, { [:] })
+            let attempt = driver.select(phrase.range, from: phrase.caret, current: ownsTarget)
+            guard case .submitted = attempt, driver.readSelection(current: ownsTarget) == phrase.range,
+                  adapter.client.selectedRange() == phrase.range,
+                  keyboardPolishFieldIsSafe(keyboardPolishFocusedField(), matching: field),
+                  ownsTarget(), let original = adapter.readIMKText(in: phrase.range),
+                  original.utf16.elementsEqual(phrase.text.utf16), adapter.client.selectedRange() == phrase.range,
+                  ownsTarget() else {
+                if ownsTarget(), keyboardPolishFieldIsSafe(keyboardPolishFocusedField(), matching: field),
+                   driver.readSelection(current: ownsTarget) == phrase.range {
+                    _ = driver.select(phrase.caret, from: phrase.range, current: ownsTarget)
+                }
+                return false
+            }
+            replacement = unspecifiedRange
+        }
+        guard ownsTarget() else { return false }
+        adapter.discardContextHint()
+        adapter.client.insertText(text, replacementRange: replacement)
+        return true
+    }
+
+    private func handleKeyboardPolishShortcut(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, !event.isARepeat, !keyboardPolishSuggestions.isEmpty,
+              let requestID = keyboardPolishRequestID else { return false }
+        let modifiers = event.modifierFlags.intersection(RimeKeyboardEvent.shortcutModifiers)
+        if event.keyCode == UInt16(kVK_Escape), modifiers.isEmpty {
+            stopKeyboardPolish()
+            return true
+        }
+        let selectionKeys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3]
+        guard modifiers == .option, let index = selectionKeys.firstIndex(of: Int(event.keyCode)),
+              keyboardPolishSuggestions.indices.contains(index) else { return false }
+        _ = applyKeyboardPolish(index, requestID: requestID)
+        return true
+    }
+
+    private var canHandleRime: Bool {
+        rimeConfigured && activated && ownsActivation && !preparingActivation && !isWriting
+            && !strokeActive && pendingBeginID == nil && adapter?.clientOperationPending == false
+            && session?.hasComposition != true && session?.awaitingReadback != true
+    }
+
+    private func toggleRimeEnglish() {
+        changeRimeMode(to: RimeKeyboardMode.current == .english ? .lastChinese : .english)
     }
 
     private func handleRime(_ event: NSEvent) -> Bool {
-        guard rimeConfigured, activated, ownsActivation, !preparingActivation, !isWriting,
-              !strokeActive, pendingBeginID == nil, let adapter, !adapter.clientOperationPending,
-              session?.hasComposition != true, session?.awaitingReadback != true else { return false }
+        guard canHandleRime, let adapter else { return false }
         let mode = RimeKeyboardMode.current
-        if RimeKeyboardPreferences.englishToggleEnabled, RimeKeyboardEvent.togglesEnglish(event) {
-            if !event.isARepeat {
-                changeRimeMode(to: mode == .english ? .lastChinese : .english)
-            }
+        if RimeKeyboardPreferences.englishShortcut == .controlShiftSpace, RimeKeyboardEvent.togglesEnglish(event) {
+            if !event.isARepeat { toggleRimeEnglish() }
             return true
         }
-        guard let schema = mode.schema, let key = RimeKeyboardEvent.key(event) else {
+        guard let schema = mode.schema else {
+            finishRime()
+            return false
+        }
+        if let rimeSession, rimeSchema == schema, let composition = rimeComposition, !composition.candidates.isEmpty,
+           let action = RimeKeyboardEvent.candidateAction(event) {
+            switch action {
+            case .page(let keyCode):
+                showRimeResult(rimeSession.processKey(keyCode), in: adapter)
+                return true
+            case .select(let index) where composition.candidates.indices.contains(index):
+                if !event.isARepeat { showRimeResult(rimeSession.selectCandidate(index), in: adapter) }
+                return true
+            case .select: break
+            }
+        }
+        guard let key = RimeKeyboardEvent.key(event) else {
             finishRime()
             return false
         }
@@ -693,17 +982,22 @@ final class ProxiMicInputController: IMKInputController {
             rimeSchema = schema
         }
         rimeSession.setASCIIPunctuation(RimeKeyboardPreferences.asciiPunctuation)
-        let result = rimeSession.processKey(key.code, modifiers: key.modifiers)
+        let bypassPaging = rimeComposition?.candidates.isEmpty == false && key.modifiers == 0
+            && RimeKeyboardEvent.implicitPagingKeys.contains(key.code)
+        let result = bypassPaging ? rimeSession.processUnboundPunctuation(key.code)
+            : rimeSession.processKey(key.code, modifiers: key.modifiers)
         showRimeResult(result, in: adapter)
         if !result.handled { finishRime() }
         return result.handled
     }
 
-    private func showRimeResult(_ result: RimeKeyResult, in adapter: NativeInputClient) {
+    private func showRimeResult(_ result: RimeKeyResult, in adapter: NativeInputClient, keyboardCommit: Bool = true) {
         guard activated, ownsActivation, !isWriting, self.adapter === adapter else { return }
         let previous = rimeComposition
         let next = result.composition
         if previous == nil && next == nil && result.commit == nil { return }
+        let lease = activationLease
+        let generation = keyboardPolishGeneration
         rimeComposition = next
         isWriting = true
         rimeWriteInProgress = true
@@ -713,7 +1007,13 @@ final class ProxiMicInputController: IMKInputController {
             drainDeferredMessages()
         }
         if let commit = result.commit {
+            let commitStart = keyboardCommit && next == nil && !commit.isEmpty
+                ? keyboardPolishCommitStart(adapter, replacingMark: previous != nil) : nil
+            guard activated, ownsActivation, activationLease == lease, self.adapter === adapter else { return }
             adapter.commit(commit)
+            if let commitStart, keyboardPolishGeneration == generation, self.adapter === adapter {
+                stageKeyboardPolish(commit, at: commitStart)
+            }
         } else if previous != nil && next == nil {
             adapter.commit("")
         }
@@ -744,15 +1044,40 @@ final class ProxiMicInputController: IMKInputController {
         // Geometry-only ACKs normalize full-composition selections. Observe
         // direct mouse takeover in every client before a same-length user
         // selection could be mistaken for the client's composition convention.
-        return Int(NSEvent.EventTypeMask.keyDown.union(.leftMouseDown).rawValue)
+        var events: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown]
+        if rimeConfigured { events.insert(.flagsChanged) }
+        return Int(events.rawValue)
     }
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
         if let event, IMEService.shared.consumeContextKey(event, sender: sender) {
+            stopKeyboardPolish()
             traceLifecycle("context_key_consumed")
             return true
         }
         guard activated, ownsActivation, let event else { return false }
+        if !activationSenders.isKnownRetired(sender as AnyObject?), handleKeyboardPolishShortcut(event) { return true }
+        if event.type == .leftMouseDown { stopKeyboardPolish() }
+        if event.type == .keyDown { stopKeyboardPolish(keepPhrase: true) }
+        let keyboardGeneration = keyboardPolishGeneration
+        var handledRime = false
+        func handleKeyboard() -> Bool {
+            handledRime = handleRime(event)
+            return handledRime
+        }
+        defer {
+            if event.type == .keyDown, !handledRime, keyboardPolishGeneration == keyboardGeneration {
+                keyboardPolishPhrase = nil
+            }
+        }
+        if rimeConfigured {
+            let shiftToggle = RimeKeyboardPreferences.englishShortcut == .shift
+            let dictating = session.map { [.listening, .finishing, .polishing, .editing].contains($0.phase) } ?? false
+            if rimeShiftTap.observe(event, enabled: shiftToggle && canHandleRime && !dictating) {
+                toggleRimeEnglish()
+            }
+            if event.type == .flagsChanged { return false }
+        }
         if event.type == .keyDown, event.keyCode == 124, !event.isARepeat,
            event.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty {
             let tag = event.cgEvent?.getIntegerValueField(.eventSourceUserData) ?? 0
@@ -831,7 +1156,7 @@ final class ProxiMicInputController: IMKInputController {
             strokeCorrection?.backspace()
         } else { strokeCorrection?.invalidate("键盘输入已接管，未继续关联手写词") }
         clearStroke(ending: strokeSessionID.isEmpty)
-        guard let session else { return handleRime(event) }
+        guard let session else { return handleKeyboard() }
         if matches(IMEService.shared.cancelShortcut, event: event),
            session.active || session.canSystemUndo || (session.phase == .undone && undoHistory.count > 0) {
             cancelCurrentOrHistory()
@@ -840,12 +1165,12 @@ final class ProxiMicInputController: IMKInputController {
         if session.phase == .error {
             lastLifecycleEvent = "keyboard_input"
             invalidate("键盘输入已接管本句")
-            return handleRime(event)
+            return handleKeyboard()
         }
         guard session.active else {
             if session.systemUndoTrial { invalidate("键盘输入已接管本句") }
             else { undoHistory.clear(); sendState() }
-            return handleRime(event)
+            return handleKeyboard()
         }
         if (event.keyCode == 36 || event.keyCode == 76), [.listening, .finishing].contains(session.phase) {
             perform { $0.finish() }
@@ -853,7 +1178,7 @@ final class ProxiMicInputController: IMKInputController {
         }
         lastLifecycleEvent = "keyboard_input"
         invalidate("键盘输入已接管本句")
-        return handleRime(event)
+        return handleKeyboard()
     }
 
     override func commitComposition(_ sender: Any!) {
@@ -900,6 +1225,7 @@ final class ProxiMicInputController: IMKInputController {
     }
 
     func hostDisconnected() {
+        stopKeyboardPolish()
         pendingBeginID = nil
         IMEService.shared.suspendedInput = nil
         resumedInputToken = nil
@@ -917,6 +1243,7 @@ final class ProxiMicInputController: IMKInputController {
     }
 
     func hostConnected() {
+        stopKeyboardPolish()
         pendingBeginID = nil
         IMEService.shared.suspendedInput = nil
         resumedInputToken = nil
@@ -968,7 +1295,12 @@ final class ProxiMicInputController: IMKInputController {
             return
         }
         guard activated, ownsActivation, !preparingActivation, let adapter, let type = message["type"] as? String else { return }
+        if type == "keyboard_polish_result", message["client_id"] as? String == currentClientID {
+            showKeyboardPolishResult(message, in: adapter)
+            return
+        }
         if type == "reset", message["all"] as? Bool == true {
+            stopKeyboardPolish()
             IMEService.shared.suspendedInput = nil
             clearStroke()
             lastLifecycleEvent = "reset"
@@ -984,11 +1316,13 @@ final class ProxiMicInputController: IMKInputController {
               let utteranceID = message["utterance_id"] as? String,
               let sequence = message["seq"] as? Int else { return }
         if type == "resume_input" {
+            stopKeyboardPolish()
             resumeInput(message, adapter: adapter, utteranceID: utteranceID, sequence: sequence)
             return
         }
         if type == "begin" {
             if strokeActive { return }
+            stopKeyboardPolish()
             let requestedClientID = currentClientID
             if session?.utteranceID == utteranceID || pendingBeginID == utteranceID { return }
             let service = IMEService.shared
@@ -1373,6 +1707,7 @@ final class ProxiMicInputController: IMKInputController {
         switch type {
         case "stroke_begin":
             guard !token.isEmpty, !strokeActive || token == strokeSessionID else { return }
+            stopKeyboardPolish()
             finishRime()
             guard activated, ownsActivation, currentClientID == clientID, self.adapter === adapter else { return }
             let context = try? adapter.snapshotForBeginning()

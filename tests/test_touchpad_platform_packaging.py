@@ -14,7 +14,7 @@ def test_touchpad_libraries_match_platform_and_ring_sdks(system, monkeypatch):
     root = Path(__file__).resolve().parents[1]
     hooks = ModuleType('PyInstaller.utils.hooks')
     calls = []
-    hooks.collect_data_files = lambda name, includes=(): [(item, name) for item in includes]
+    hooks.collect_data_files = lambda name, includes=(), **kwargs: [(item, name) for item in includes]
     hooks.collect_submodules = lambda name, **kwargs: []
     hooks.copy_metadata = lambda *args, **kwargs: []
     def dynamic(package):
@@ -26,18 +26,56 @@ def test_touchpad_libraries_match_platform_and_ring_sdks(system, monkeypatch):
     r1 = ModuleType('ring_python_sdk_r1')
     r1.__spec__ = ModuleSpec(r1.__name__, loader=None)
     monkeypatch.setitem(sys.modules, r1.__name__, r1)
+    funasr = ModuleType('funasr')
+    funasr.__spec__ = ModuleSpec('funasr', loader=None, origin=str(root / 'third_party/Fun-ASR/funasr/__init__.py'))
+    monkeypatch.setitem(sys.modules, funasr.__name__, funasr)
     tsf_dll = root / '.build/windows-ime/MythlinkTsf.dll'
+    llama = 'llama-cpp-b10516-macos-arm64'
+    llama_root = root / '.runtime' / llama
+    build_inputs = {
+        tsf_dll, root / '.runtime/node/bin/node', llama_root / 'llama-server',
+        root / '.runtime/opus/lib/libopus.0.dylib', root / '.runtime/opus/opus.dll',
+        root / '.runtime/opus/COPYING.libopus',
+    }
     is_file = Path.is_file
-    monkeypatch.setattr(Path, 'is_file', lambda path: path == tsf_dll or is_file(path))
-    # Run all import/data/native-library configuration preceding Analysis.
-    source = (root/'packaging/mythlink.spec').read_text(encoding='utf8').split('a = Analysis(', 1)[0]
-    namespace = dict(SPECPATH=str(root/'packaging'))
+    iterdir = Path.iterdir
+    monkeypatch.setattr(Path, 'is_file', lambda path: path in build_inputs or is_file(path))
+    monkeypatch.setattr(Path, 'iterdir', lambda path: iter([path / 'llama-server', path / 'libllama.0.dylib'])
+                        if path == llama_root else iterdir(path))
+    webengine = 'PySide6/Qt/lib/QtWebEngineCore.framework/Versions/A/Resources'
+    binaries = {
+        'onnxruntime/capi/libonnxruntime.1.21.0.dylib',
+        f'{llama}/libllama.0.dylib',
+    }
+    datas = {
+        '_sounddevice_data/portaudio-binaries/libportaudio64bit.dll',
+        f'{webengine}/qtwebengine_devtools_resources.pak',
+        f'{webengine}/v8_context_snapshot.x86_64.bin',
+    }
+    required_binaries = {
+        'onnxruntime/capi/onnxruntime_pybind11_state.so',
+        f'{llama}/llama-server',
+        'libllama.0.dylib',
+    }
+    required_datas = {
+        '_sounddevice_data/portaudio-binaries/libportaudio.dylib',
+        f'{webengine}/v8_context_snapshot.arm64.bin',
+        f'{webengine}/qtwebengine_locales/en-US.pak',
+    }
+    analysis = SimpleNamespace(
+        pure=[],
+        binaries=[(path, path, 'BINARY') for path in binaries | required_binaries],
+        datas=[(path, path, 'DATA') for path in datas | required_datas],
+    )
+    # Run the recipe with representative hook outputs and skip constructing the executables.
+    source = (root/'packaging/mythlink.spec').read_text(encoding='utf8').split('pyz = PYZ(', 1)[0]
+    namespace = dict(SPECPATH=str(root/'packaging'), Analysis=lambda *args, **kwargs: analysis)
     exec(compile(source, 'mythlink.spec', 'exec'), namespace)
     assert namespace['hiddenimports'].count('MNN') == 1
     assert namespace['hiddenimports'].count('_mnncengine') == 1
     # Windows also bundles the delivered Raw2 SDK and its ONNX Runtime.
     expected = (['unicorn', 'MNN', 'onnxruntime', 'ring_windows_sdk'] if system == 'Windows'
-                else ['ring_mac_sdk', 'onnxruntime', 'unicorn'])
+                else ['ring_mac_sdk', 'unicorn'])
     provider = 'ring_windows_sdk' if system == 'Windows' else 'ring_mac_sdk'
     assert ('assets/*', provider) in namespace['datas']
     assert ('assets/*', 'ring_python_sdk_r1') in namespace['datas']
@@ -49,6 +87,22 @@ def test_touchpad_libraries_match_platform_and_ring_sdks(system, monkeypatch):
     assert ((str(tsf_dll), 'windows-ime') in namespace['binaries']) is (system == 'Windows')
     script = root / 'scripts/windows-ime-prototype.ps1'
     assert ((str(script), 'windows-ime') in namespace['datas']) is (system == 'Windows')
+    assert {row[0] for row in analysis.binaries} == (
+        required_binaries | binaries if system == 'Windows' else required_binaries
+    )
+    assert {row[0] for row in analysis.datas} == (
+        required_datas | datas if system == 'Windows' else required_datas
+    )
+    upstream = root / 'third_party/streaming-sensevoice'
+    dest = 'third_party/streaming-sensevoice'
+    streaming_datas = [(Path(path), target) for path, target in namespace['datas'] if target.startswith(dest)]
+    if system == 'Darwin':
+        assert (upstream / 'LICENSE', dest) in streaming_datas
+        assert {path.name for path, _ in streaming_datas} == {
+            'LICENSE', '__init__.py', 'sensevoice.py', 'streaming_sensevoice.py',
+        }
+    else:
+        assert streaming_datas == [(upstream, dest)]
 
 
 def test_r1_wheel_is_selected_from_the_copied_project(monkeypatch, tmp_path):

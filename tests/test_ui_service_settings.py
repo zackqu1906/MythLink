@@ -5,11 +5,12 @@ import os
 import pytest
 
 from test_inline_ui import inline_ui
+from test_ui_shell import visual_child
 
 
 def item(root, name):
     from PySide6.QtCore import QObject
-    result = root.findChild(QObject, name)
+    result = root.findChild(QObject, name) or visual_child(root.contentItem(), name)
     assert result is not None, name
     return result
 
@@ -162,7 +163,7 @@ def test_online_speech_form_retains_connection_locks_and_live_gain(inline_ui, st
     assert settings(controller) == before and bridge.messages == messages
 
 
-def test_service_editors_save_on_back_and_escape_without_touching_other_preferences(inline_ui):
+def test_service_editors_save_on_category_change_and_escape_without_touching_other_preferences(inline_ui):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
@@ -177,7 +178,7 @@ def test_service_editors_save_on_back_and_escape_without_touching_other_preferen
     field.forceActiveFocus(Qt.OtherFocusReason)
     assert not field.property("placeholderText")
     field.setProperty("text", " test-only-new-key ")
-    click(root, "settingsOverviewBackButton")
+    click(root, "preferencesNav1")
     QTest.qWait(120)
     assert item(root, "runtimeSettingsDialog").property("opened")
     assert not item(root, "advancedSettingsPage").property("visible")

@@ -8,10 +8,11 @@ from PySide6.QtTest import QTest
 
 from test_inline_ui import inline_ui
 from test_permission_setup import PermissionApp
+from test_ui_shell import visual_child
 
 
 def item(root, name):
-    result = root.findChild(QObject, name)
+    result = root.findChild(QObject, name) or visual_child(root.contentItem(), name)
     assert result is not None, name
     return result
 
@@ -70,10 +71,10 @@ def test_native_permissions_without_wizard_preserve_voice_and_leave_settings_acc
     setup.startIfNeeded()
     QTest.qWait(40)
     assert not setup.active and requests == ["microphone", "accessibility", "screen"]
-    QMetaObject.invokeMethod(root, "showSettings", Q_ARG("QVariant", 0))
+    QMetaObject.invokeMethod(root, "showSettings", Q_ARG("QVariant", 6))
     QTest.qWait(180)
     button = item(root, "permissionSetupButton")
-    assert button.property("text") == "一键开启" and button.property("enabled")
+    assert button.property("visible") and button.property("text") == "一键开启" and button.property("enabled")
     assert button.height() <= 44
     # Explicit request skips the denied microphone; no custom modal or forced Settings window.
     QMetaObject.invokeMethod(button, "click")

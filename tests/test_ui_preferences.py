@@ -19,6 +19,27 @@ def screenshot(root, tmp_path, name):
     assert root.grabWindow().save(str(folder / name))
 
 
+def preference_control(root, name):
+    item = visual_child(root.contentItem(), name) or root.findChild(QObject, name)
+    assert item is not None, name
+    return item
+
+
+def click_preference(root, name, scroll=None):
+    item = preference_control(root, name)
+    assert item.property("visible"), name
+    if scroll is not None:
+        y = item.mapToItem(scroll, QPointF()).y()
+        if y < 0 or y + item.height() > scroll.height():
+            offset = scroll.property("contentY") + y
+            maximum = max(0, scroll.property("contentHeight") - scroll.height())
+            scroll.setProperty("contentY", max(0, min(offset, maximum)))
+            QTest.qWait(30)
+    point = item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
+    assert 0 <= point.x() < root.width() and 0 <= point.y() < root.height(), name
+    QTest.mouseClick(root, Qt.LeftButton, Qt.NoModifier, point)
+
+
 @pytest.mark.parametrize("size", [(1200, 780), (940, 700)])
 def test_local_login_accepts_unvalidated_text_persists_and_signs_out(inline_ui, tmp_path, size):
     from proximic_ring.ui.shared.local_profile import LocalProfile
@@ -61,55 +82,45 @@ def test_local_login_accepts_unvalidated_text_persists_and_signs_out(inline_ui, 
 
 @pytest.mark.parametrize("size", [(1200, 780), (940, 700)])
 def test_sidebar_mouse_navigation_keeps_one_preferences_window_open(inline_ui, size):
-    controller, bridge, _, root, event = inline_ui
+    _, bridge, _, root, event = inline_ui
     event(phase="idle", ready=True)
     root.resize(*size); root.show(); root.setProperty("currentPage", 1)
     QTest.qWait(100)
     shell = root.findChild(QObject, "runtimeSettingsDialog")
+    sidebar = preference_control(root, "preferencesSidebarScroll")
     showing = QSignalSpy(shell.aboutToShow)
     hiding = QSignalSpy(shell.aboutToHide)
     before = list(bridge.messages)
 
-    def mouse_click(name):
-        item = visual_child(root.contentItem(), name) or root.findChild(QObject, name)
-        assert item is not None and item.property("visible"), name
-        if name == "settingsAudioEntry":
-            # The first-level settings now include more entries. Bring the
-            # actual control into the scroll viewport before sending a click.
-            scroll = root.findChild(QObject, "runtimeSettingsScroll")
-            flick = scroll.property("contentItem")
-            y = item.mapToItem(scroll, QPointF()).y()
-            if y < 0 or y + item.height() > scroll.height():
-                flick.setProperty("contentY", max(0, min(flick.property("contentY") + y - 12,
-                    flick.property("contentHeight") - flick.height())))
-                QTest.qWait(30)
-        position = item.mapToScene(QPointF(item.width()/2, item.height()/2)).toPoint()
-        assert 0 <= position.x() < root.width() and 0 <= position.y() < root.height()
-        QTest.mouseClick(root, Qt.LeftButton, Qt.NoModifier, position)
-
-    for entry, section in [("sidebarAccountButton", 0), ("runtimeSettingsButton", 1), ("helpButton", 2)]:
-        mouse_click(entry); QTest.qWait(200)
-        assert shell.property("opened") and shell.property("section") == section
-        assert visual_child(root.contentItem(), f"preferencesNav{section}").property("checked")
+    for entry, category, nav in [("sidebarAccountButton", "account", "preferencesNav0"),
+                                 ("runtimeSettingsButton", "general", "preferencesNav1"),
+                                 ("helpButton", "help", "preferencesNav2")]:
+        click_preference(root, entry)
+        QTest.qWait(200)
+        assert shell.property("opened") and shell.property("selectedCategory") == category
+        assert preference_control(root, nav).property("checked")
         opened, closed = showing.count(), hiding.count()
         # Real pointer events must reach the sidebar even with the modal content
         # mounted. No opacity animation or overlay teardown during page changes.
-        for target in [0, 1, 2, 1, 0, 2, 2]:
-            mouse_click(f"preferencesNav{target}")
+        for target, target_nav in [("account", "preferencesNav0"), ("help", "preferencesNav2"),
+                                   ("help", "preferencesNav2"), ("general", "preferencesNav1")]:
+            click_preference(root, target_nav, sidebar)
             for _ in range(8):
                 QTest.qWait(20)
                 assert shell.property("opened") and shell.property("opacity") == 1
-                assert shell.property("section") == target
+                assert shell.property("selectedCategory") == target
                 assert showing.count() == opened and hiding.count() == closed
-            assert visual_child(root.contentItem(), f"preferencesNav{target}").property("checked")
-        mouse_click("preferencesNav1")
-        mouse_click("settingsAudioEntry")
-        assert root.findChild(QObject, "settingsAudioGroup").property("visible")
-        mouse_click("preferencesNav1")
-        assert not root.findChild(QObject, "settingsAudioGroup").property("visible")
-        assert root.findChild(QObject, "settingsPermissionsGroup").property("visible")
+            assert preference_control(root, target_nav).property("checked")
+        click_preference(root, "settingsAudioEntry", sidebar)
+        assert shell.property("selectedCategory") == "audio"
+        assert preference_control(root, "settingsAudioGroup").property("visible")
+        click_preference(root, "settingsPermissionsEntry", sidebar)
+        assert shell.property("selectedCategory") == "permissions"
+        assert not preference_control(root, "settingsAudioGroup").property("visible")
+        assert preference_control(root, "settingsPermissionsGroup").property("visible")
         assert showing.count() == opened and hiding.count() == closed
-        mouse_click("settingsApplyButton"); QTest.qWait(160)
+        click_preference(root, "settingsApplyButton")
+        QTest.qWait(160)
         assert not shell.property("visible")
     assert bridge.messages == before
 
@@ -125,22 +136,11 @@ def test_settings_and_help_details_keep_the_same_popup_during_navigation(inline_
     geometry = tuple(shell.property(p) for p in ("x", "y", "width", "height"))
     messages = list(bridge.messages)
     settings = {k: controller._settings.value(k) for k in controller._settings.allKeys()}
-    scroll = root.findChild(QObject, "runtimeSettingsScroll")
-    flick = scroll.property("contentItem")
+    scroll = preference_control(root, "runtimeSettingsScroll")
+    sidebar = preference_control(root, "preferencesSidebarScroll")
 
-    def mouse_click(name, in_settings=False):
-        control = visual_child(root.contentItem(), name) or root.findChild(QObject, name)
-        assert control is not None and control.property("visible"), name
-        if in_settings:
-            y = control.mapToItem(scroll, QPointF()).y()
-            if y < 0 or y + control.height() > scroll.height():
-                flick.setProperty("contentY", max(0, min(
-                    flick.property("contentY") + y - 12,
-                    flick.property("contentHeight") - flick.height())))
-                QTest.qWait(30)
-        point = control.mapToScene(QPointF(control.width()/2, control.height()/2)).toPoint()
-        assert 0 <= point.x() < root.width() and 0 <= point.y() < root.height()
-        QTest.mouseClick(root, Qt.LeftButton, Qt.NoModifier, point)
+    def navigate(name, scroll=None):
+        click_preference(root, name, scroll)
         # Observe the whole transition, including the first frame. Checking only
         # the settled result missed the old close/reopen flash.
         for _ in range(10):
@@ -149,39 +149,47 @@ def test_settings_and_help_details_keep_the_same_popup_during_navigation(inline_
             assert tuple(shell.property(p) for p in ("x", "y", "width", "height")) == geometry
             QTest.qWait(16)
 
-    for entry, page in [("settingsAgentEntry", "settingsAgentGroup"),
-                        ("settingsBrowserEntry", "browserExtensionSettings"),
-                        ("advancedSettingsButton", "advancedSettingsPage")]:
-        mouse_click(entry, True)
-        assert root.findChild(QObject, page).property("visible")
-        if page in ("settingsAgentGroup", "browserExtensionSettings"):
-            other = "browserExtensionSettings" if page == "settingsAgentGroup" else "settingsAgentGroup"
-            assert not root.findChild(QObject, other).property("visible")
-            assert not root.findChild(QObject, "settingsAgentEntry").property("visible")
-            assert not root.findChild(QObject, "settingsBrowserEntry").property("visible")
-        back = root.findChild(QObject, "settingsOverviewBackButton")
-        assert back.property("text") == "返回所有设置" and back.property("navigation")
+    pages = [("agent", "settingsAgentEntry", "settingsAgentGroup"),
+             ("browser", "settingsBrowserEntry", "browserExtensionSettings"),
+             ("records", "settingsRecordsEntry", "recordsAndExportsSection"),
+             ("gesture", "settingsGesturesEntry", "settingsPage2"),
+             ("advanced", "advancedSettingsButton", "advancedSettingsPage")]
+    for category, entry, page in pages:
+        navigate(entry, sidebar)
+        assert shell.property("selectedCategory") == category
+        assert preference_control(root, entry).property("checked")
+        for _, _, content in pages:
+            assert preference_control(root, content).property("visible") == (content == page)
+        assert preference_control(root, "settingsAgentEntry").property("visible")
+        assert preference_control(root, "settingsBrowserEntry").property("visible")
         screenshot(root, tmp_path, f"{page}-in-place-{size[0]}x{size[1]}.png")
-        mouse_click("settingsOverviewBackButton", True)
-        assert not root.findChild(QObject, page).property("visible")
-        assert root.findChild(QObject, "settingsAgentEntry").property("visible")
-        assert root.findChild(QObject, "settingsBrowserEntry").property("visible")
 
-    mouse_click("settingsGeneralEntry", True)
-    mouse_click("generalAdvancedSettingsButton", True)
-    assert root.findChild(QObject, "advancedSettingsPage").property("visible")
-    mouse_click("preferencesNav2")
-    mouse_click("helpCenterButton")
-    assert root.findChild(QObject, "helpCenterPage").property("visible")
+    flick = scroll.property("contentItem")
+    sidebar_point = sidebar.mapToScene(QPointF())
+    sidebar_y = sidebar.property("contentY")
+    assert flick.property("contentHeight") > flick.height()
+    position = scroll.mapToScene(QPointF(scroll.width() / 2, scroll.height() / 2))
+    wheel = QWheelEvent(position, QPointF(root.mapToGlobal(position.toPoint())), QPoint(0, -250),
+                        QPoint(0, -240), Qt.NoButton, Qt.NoModifier, Qt.ScrollUpdate, False)
+    QCoreApplication.sendEvent(root, wheel)
+    QTest.qWait(260)
+    assert flick.property("contentY") > 0
+    assert sidebar.property("contentY") == sidebar_y and sidebar.mapToScene(QPointF()) == sidebar_point
+    assert sidebar_point.x() + sidebar.width() < scroll.mapToScene(QPointF()).x()
+    scrolled = flick.property("contentY")
+    navigate("advancedSettingsButton", sidebar)
+    assert flick.property("contentY") == pytest.approx(scrolled, abs=1)
+
+    navigate("preferencesNav2", sidebar)
+    navigate("helpCenterButton")
+    assert preference_control(root, "helpCenterPage").property("visible")
     screenshot(root, tmp_path, f"help-center-in-place-{size[0]}x{size[1]}.png")
-    mouse_click("helpCenterBackButton")
-    assert root.findChild(QObject, "helpPreferencesPage").property("visible")
-    mouse_click("helpCenterButton")
-    mouse_click("preferencesNav2")
-    assert root.findChild(QObject, "helpPreferencesPage").property("visible")
-    mouse_click("preferencesNav1")
-    assert not root.findChild(QObject, "settingsOverviewBackButton").property("visible")
-    assert not root.findChild(QObject, "advancedSettingsPage").property("visible")
+    navigate("helpCenterBackButton")
+    assert preference_control(root, "helpPreferencesPage").property("visible")
+    navigate("preferencesNav1", sidebar)
+    assert shell.property("selectedCategory") == "general"
+    assert not root.findChild(QObject, "settingsOverviewBackButton")
+    assert not preference_control(root, "advancedSettingsPage").property("visible")
     assert bridge.messages == messages
     assert {k: controller._settings.value(k) for k in controller._settings.allKeys()} == settings
 
@@ -255,8 +263,7 @@ def test_preferences_navigation_logs_agent_release_notes_and_startup(inline_ui, 
     before = list(bridge.messages)
     click(root, "runtimeSettingsButton"); QTest.qWait(150)
     settings = root.findChild(QObject, "runtimeSettingsDialog")
-    assert settings.property("section") == 1
-    assert settings.property("leftPadding") == 256 and settings.property("topPadding") == 88
+    assert settings.property("selectedCategory") == "general"
     screenshot(root, tmp_path, f"preferences-settings-{size[0]}.png")
     toggle = root.findChild(QObject, "launchAtLoginSwitch")
     QTest.mouseClick(root, Qt.LeftButton, Qt.NoModifier, toggle.mapToScene(QPointF(toggle.width()/2, toggle.height()/2)).toPoint())
@@ -269,6 +276,8 @@ def test_preferences_navigation_logs_agent_release_notes_and_startup(inline_ui, 
     QTest.mouseClick(root, Qt.LeftButton, Qt.NoModifier, toggle.mapToScene(QPointF(toggle.width()/2, toggle.height()/2)).toPoint())
     assert not toggle.property("checked") and not controller.startup.enabled
     assert "无法修改" in controller.startup.error
+    click(root, "settingsRecordsEntry")
+    assert settings.property("selectedCategory") == "records"
     click(root, "runtimeLogButton"); QTest.qWait(150)
     assert root.findChild(QObject, "runtimeLogDialog").property("visible")
     assert settings.property("visible")
@@ -281,7 +290,7 @@ def test_preferences_navigation_logs_agent_release_notes_and_startup(inline_ui, 
     click(root, "preferencesNav2"); QTest.qWait(150)
     help_dialog = root.findChild(QObject, "helpPreferencesPage")
     assert help_dialog.property("visible") and settings.property("visible")
-    assert settings.property("section") == 2
+    assert settings.property("selectedCategory") == "help"
     screenshot(root, tmp_path, f"preferences-help-{size[0]}.png")
     click(root, "releaseNotesButton"); QTest.qWait(150)
     assert root.findChild(QObject, "releaseNotesDialog").property("visible")

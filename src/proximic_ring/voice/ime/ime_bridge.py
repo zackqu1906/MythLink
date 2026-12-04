@@ -21,6 +21,7 @@ MAX_MESSAGE = 8 * 1024 * 1024
 STROKE_REPLIES = frozenset({"stroke_ready", "stroke_result", "stroke_delete_result", "stroke_cleared", "stroke_ink_cleared",
                           "stroke_correction_state", "stroke_correction_requested", "stroke_correction_key"})
 SUSPENSION_REPLIES = frozenset({"input_suspended", "input_resumed"})
+KEYBOARD_POLISH_REQUESTS = frozenset({"keyboard_polish_request", "keyboard_polish_cancel"})
 
 
 def default_socket_path() -> Path:
@@ -139,7 +140,7 @@ class IMEBridge:
 
     def send(self, message):
         with self._condition:
-            if not self._connection or self._closed:
+            if not self._connection or self._closed or message.get("epoch", self._epoch) != self._epoch:
                 return False
             data = {**message, "epoch": self._epoch}
             # Only consecutive non-final updates in the same transaction may
@@ -204,7 +205,7 @@ class IMEBridge:
                 if not isinstance(message, dict) or message.get("epoch") != epoch:
                     continue
                 kind = message.get("type")
-                if kind not in {"state", "voice_panel_frame", "finish_audio", "edit_requested", "polish_requested", "dictation_preview_requested", "dictation_preview_state", "preview_undo_caret", "interrupted", "settled", "pong", "wechat_key", "activation_recovery", "activation_trace", "clipboard_offer_state", "input_context_prepared"} | STROKE_REPLIES | SUSPENSION_REPLIES:
+                if kind not in {"state", "voice_panel_frame", "finish_audio", "edit_requested", "polish_requested", "dictation_preview_requested", "dictation_preview_state", "preview_undo_caret", "interrupted", "settled", "pong", "wechat_key", "activation_recovery", "activation_trace", "clipboard_offer_state", "input_context_prepared"} | STROKE_REPLIES | SUSPENSION_REPLIES | KEYBOARD_POLISH_REQUESTS:
                     continue
                 with self._condition:
                     if self._connection is not connection:
@@ -222,13 +223,12 @@ class IMEBridge:
                         self._condition.notify_all()
                 request_id = message.get("request_id")
                 # Correlated ASR context is private to asr_context(). Stroke
-                # readiness, pinned voice-start, and commit replies belong to the UI state machine,
-                # even though they also carry request IDs. Keep epoch checks
-                # above and let that controller check the client/session token.
+                # readiness, pinned voice-start, commit replies, and keyboard
+                # polish messages also carry IDs for their UI controllers.
                 ui_probe = (kind == "state" and isinstance(request_id, str)
                             and request_id.startswith(("stroke:", "start:", "resume:")))
                 if (not request_id or ui_probe
-                        or kind in {"wechat_key", "activation_recovery"} | STROKE_REPLIES | SUSPENSION_REPLIES):
+                        or kind in {"wechat_key", "activation_recovery"} | STROKE_REPLIES | SUSPENSION_REPLIES | KEYBOARD_POLISH_REQUESTS):
                     self._notify(message)
         except (EOFError, OSError, ValueError, TypeError):
             pass

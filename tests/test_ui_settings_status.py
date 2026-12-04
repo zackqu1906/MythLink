@@ -7,14 +7,16 @@ import shutil
 import time
 
 import pytest
-from PySide6.QtCore import QObject, QMetaObject, QPointF, Q_ARG
-from PySide6.QtGui import QClipboard, QDesktopServices
+from PySide6.QtCore import QCoreApplication, QObject, QMetaObject, QPointF, QUrl, Q_ARG
+from PySide6.QtGui import QClipboard, QDesktopServices, QFileOpenEvent
 from PySide6.QtTest import QTest
 
 from proximic_ring.platforms.macos.mac_permissions import PermissionState
 from proximic_ring.voice.ime import input_method_install as installer_module
 from test_inline_ui import inline_ui
 from test_input_method_installer import installer, bundle, stamp
+from test_ui_figma_redesign import click
+from test_ui_shell import visual_child
 
 
 @pytest.fixture(autouse=True)
@@ -32,29 +34,155 @@ def wait_for_version(component, expected):
     pytest.fail(f"Expected {expected}, got {component.inputMethodVersion}")
 
 
-def test_keyboard_settings_entry_uses_the_installed_native_preferences(inline_ui, installer):
-    controller, _, _, root, _ = inline_ui
-    value, _, calls = installer
-    bundle(value.destination, installer_module.BUNDLE_ID, "voice-only")
-    root.show()
-    QMetaObject.invokeMethod(root.findChild(QObject, "runtimeSettingsDialog"), "open")
-    QTest.qWait(50)
-    entry = root.findChild(QObject, "settingsKeyboardInputEntry")
-    assert entry is not None and not entry.property("visible")
-
-    stamp(value.destination, MythlinkRimeKeyboardSettings=True)
-    dictionary = value.destination / "Contents/Resources/Rime/default.yaml"
+def enable_rime(component, path):
+    stamp(path, MythlinkRimeKeyboardSettings=True)
+    dictionary = path / "Contents/Resources/Rime/default.yaml"
     dictionary.parent.mkdir(parents=True)
     dictionary.write_text("fixture")
-    controller.inlineInput.refreshInputMethodVersion()
-    wait_for_version(controller.inlineInput, "current")
-    assert entry.property("visible")
-    assert QMetaObject.invokeMethod(entry, "clicked")
-    for _ in range(150):
-        if [str(value.helper), "keyboard-settings"] in calls:
+    component.refreshInputMethodVersion()
+    wait_for_version(component, "current")
+
+
+def test_keyboard_and_keyboard_ai_settings_have_separate_pages(inline_ui, installer, monkeypatch):
+    controller, _, _, root, _ = inline_ui
+    value, _, calls = installer
+    settings = controller.inlineInput.keyboardPreferences
+    preferences = {
+        "MythlinkRimeKeyboardMode": "english",
+        "MythlinkRimeLastChineseMode": "wubi",
+        "MythlinkRimeEnglishToggleEnabled": False,
+    }
+    monkeypatch.setattr(settings, "_get", preferences.get)
+    def write(entries):
+        preferences.update(entries)
+        return True
+    monkeypatch.setattr(settings, "_write", write)
+    bundle(value.destination, installer_module.BUNDLE_ID, "voice-only")
+    root.show()
+    dialog = root.findChild(QObject, "runtimeSettingsDialog")
+    QTest.qWait(35)
+    assert QMetaObject.invokeMethod(dialog, "open")
+    for _ in range(30):
+        if dialog.property("opened"):
             break
-        QTest.qWait(10)
-    assert calls.count([str(value.helper), "keyboard-settings"]) == 1
+        QTest.qWait(15)
+    assert dialog.property("opened")
+    assert dialog.property("selectedCategory") == "general"
+    for name in ("settingsKeyboardInputEntry", "keyboardAiSettingsButton"):
+        entry = visual_child(root.contentItem(), name)
+        assert entry is None or not entry.property("visible")
+
+    enable_rime(controller.inlineInput, value.destination)
+    pane = root.findChild(QObject, "keyboardInputSettings")
+    ai_pane = root.findChild(QObject, "keyboardAiSettings")
+    entry = visual_child(root.contentItem(), "settingsKeyboardInputEntry")
+    ai_entry = visual_child(root.contentItem(), "keyboardAiSettingsButton")
+    assert entry.property("visible") and ai_entry.property("visible")
+    assert not pane.property("visible") and not ai_pane.property("visible")
+    click(root, "keyboardAiSettingsButton")
+    assert dialog.property("selectedCategory") == "keyboardAi"
+    assert ai_pane.property("visible") and not pane.property("visible")
+    polish = ai_pane.findChild(QObject, "keyboardPolishSwitch")
+    assert not polish.property("checked") and not settings.polish_enabled()
+    assert QMetaObject.invokeMethod(polish, "click")
+    assert preferences["MythlinkRimeKeyboardPolishEnabled"] is True
+    assert polish.property("checked") and settings.polish_enabled()
+    assert QMetaObject.invokeMethod(polish, "click")
+    assert preferences["MythlinkRimeKeyboardPolishEnabled"] is False
+    assert not polish.property("checked") and not settings.polish_enabled()
+
+    assert entry.property("visible") and ai_entry.property("visible")
+    model_button = ai_pane.findChild(QObject, "keyboardAiTextServiceButton")
+    assert model_button.property("visible") and QMetaObject.invokeMethod(model_button, "clicked")
+    assert dialog.property("selectedCategory") == "advanced" and dialog.property("opened")
+    assert root.findChild(QObject, "settingsPage5").property("visible")
+    assert not ai_pane.property("visible")
+    click(root, "settingsKeyboardInputEntry")
+    assert dialog.property("selectedCategory") == "keyboard"
+    assert pane.property("visible") and not ai_pane.property("visible")
+    assert pane.findChild(QObject, "keyboardPolishSwitch") is None
+    scheme = pane.findChild(QObject, "keyboardSchemeSelect")
+    language = pane.findChild(QObject, "keyboardEnglishShortcutSelect")
+    assert scheme.property("currentValue") == "wubi"
+    assert language.property("currentValue") == "disabled"
+    codes = pane.findChild(QObject, "wubiShowCodesSwitch")
+    assert codes.property("visible") and not codes.property("checked")
+    assert QMetaObject.invokeMethod(codes, "click")
+    assert codes.property("checked") and preferences["MythlinkRimeWubiShowCodes"] is True
+    assert QMetaObject.invokeMethod(codes, "click")
+    assert not codes.property("checked") and preferences["MythlinkRimeWubiShowCodes"] is False
+    for control, index in ((scheme, 2), (language, 1)):
+        assert QMetaObject.invokeMethod(control, "activated", Q_ARG(int, index))
+    assert preferences["MythlinkRimeKeyboardMode"] == "english"
+    assert preferences["MythlinkRimeLastChineseMode"] == "doublePinyin"
+    assert not codes.property("visible")
+    assert preferences["MythlinkRimeEnglishShortcut"] == "shift"
+
+    shortcuts = (
+        ("keyboardPageMinusPlusCheck", "MythlinkRimePageMinusPlus"),
+        ("keyboardPageBracketsCheck", "MythlinkRimePageBrackets"),
+        ("keyboardSecondThirdCheck", "MythlinkRimeSelectSecondThird"),
+        ("keyboardFourthFifthCheck", "MythlinkRimeSelectFourthFifth"),
+    )
+    controls = [pane.findChild(QObject, name) for name, _ in shortcuts]
+    assert all(control is not None and control.property("visible") for control in controls)
+
+    def checked_shortcuts():
+        return [control.property("checked") for control in controls]
+
+    assert checked_shortcuts() == [True, False, False, False]
+    for control, (_, key) in zip(controls[1:], shortcuts[1:]):
+        assert QMetaObject.invokeMethod(control, "click")
+        assert preferences[key] is True
+    assert checked_shortcuts() == [True, True, True, True]
+    for index, (control, (_, key)) in enumerate(zip(controls, shortcuts)):
+        assert QMetaObject.invokeMethod(control, "click")
+        assert preferences[key] is False
+        assert checked_shortcuts() == [other != index for other in range(len(controls))]
+        assert QMetaObject.invokeMethod(control, "click")
+        assert preferences[key] is True
+
+    for _, key in shortcuts:
+        preferences.pop(key)
+    preferences.update(MythlinkRimePageShortcut="brackets", MythlinkRimeCandidateShortcut="punctuation")
+    settings.refresh()
+    assert checked_shortcuts() == [True, True, True, True]
+    for index in (1, 3):
+        assert QMetaObject.invokeMethod(controls[index], "click")
+        assert preferences[shortcuts[index][1]] is False
+    settings.refresh()
+    assert checked_shortcuts() == [True, False, True, False]
+
+    assert [str(value.helper), "keyboard-settings"] not in calls
+    assert QMetaObject.invokeMethod(pane.findChild(QObject, "keyboardVocabularyButton"), "click")
+    QTest.qWait(40)
+    assert root.findChild(QObject, "hotwordDialog").property("visible")
+
+
+def test_keyboard_link_handles_cold_launch_and_ignores_unrelated_urls(inline_ui, installer, monkeypatch):
+    from proximic_ring.ui.voice.keyboard_input_settings import KeyboardSettingsLink
+
+    controller, _, _, root, _ = inline_ui
+    value, _, _ = installer
+    bundle(value.destination, installer_module.BUNDLE_ID, "keyboard")
+    enable_rime(controller.inlineInput, value.destination)
+    monkeypatch.setattr(controller.inlineInput.keyboardPreferences, "_get", lambda key: None)
+    app = QCoreApplication.instance()
+    root.show()
+    link = KeyboardSettingsLink(app)
+    try:
+        unrelated = QFileOpenEvent(QUrl("mythlink://settings/other"))
+        assert not link.eventFilter(app, unrelated)
+        QCoreApplication.sendEvent(app, QFileOpenEvent(QUrl("mythlink://settings/keyboard")))
+        assert not root.findChild(QObject, "keyboardInputSettings").property("visible")
+        link.set_handler(root.showKeyboardSettings)
+        QTest.qWait(20)
+        dialog = root.findChild(QObject, "runtimeSettingsDialog")
+        assert dialog.property("selectedCategory") == "keyboard"
+        assert root.findChild(QObject, "keyboardInputSettings").property("visible")
+        assert not root.findChild(QObject, "keyboardAiSettings").property("visible")
+    finally:
+        app.removeEventFilter(link)
 
 
 @pytest.mark.parametrize("size", [(1200, 780), (940, 700)])
@@ -81,6 +209,7 @@ def test_status_is_left_of_action_and_recovers_from_missing_permissions_and_old_
     root.show()
     QMetaObject.invokeMethod(root, "showSettings", Q_ARG("QVariant", 6))
     QTest.qWait(180)
+    assert root.findChild(QObject, "runtimeSettingsDialog").property("selectedCategory") == "permissions"
 
     def item(name):
         result = root.findChild(QObject, name)
@@ -197,6 +326,8 @@ def test_home_reports_old_input_method_and_clears_notice_after_real_update(
     QMetaObject.invokeMethod(root.findChild(QObject, 'runtimeSettingsButton'), 'click')
     QTest.qWait(160)
     assert dialog.property('visible')
+    click(root, "settingsPermissionsEntry")
+    assert dialog.property("selectedCategory") == "permissions"
     assert root.findChild(QObject, 'settingsInputMethodButton').property('visible')
     QMetaObject.invokeMethod(dialog, 'close')
     QTest.qWait(160)
@@ -279,8 +410,10 @@ def test_manual_activation_opens_settings_and_refreshes_after_user_returns(inlin
     assert report["code"] == "IME-MODE-DISABLED"
     assert copied[-1]["current_check"]["code"] == report["code"]
     assert json.loads(controller._settings.value("diagnostics/lastIMEInstall")) == report
+    click(root, "runtimeSettingsButton")
+    click(root, "settingsPermissionsEntry")
     button = root.findChild(QObject, "settingsInputMethodButton")
-    assert button.property("text") == "打开键盘设置"
+    assert button.property("visible") and button.property("text") == "打开键盘设置"
     opened = []
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
     QMetaObject.invokeMethod(button, "click")

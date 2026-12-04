@@ -58,6 +58,10 @@ if [[ "${PROXIMIC_SKIP_DEPENDENCY_INSTALL:-0}" != "1" ]]; then
 else
     "$PYTHON" tools/install_r1_sdk.py --no-deps
 fi
+export MYTHLINK_ENABLE_RIME="${MYTHLINK_ENABLE_RIME:-1}"
+if [[ "$MYTHLINK_ENABLE_RIME" == "1" ]]; then
+    /bin/bash scripts/setup-rime-macos.sh
+fi
 /bin/zsh scripts/build-input-method.sh
 /bin/zsh scripts/build-proximity.sh
 if [[ ! -f .runtime/opus/lib/libopus.0.dylib || ! -f .runtime/opus/COPYING.libopus ]]; then
@@ -144,8 +148,9 @@ ln -s /Applications "$DMG_ROOT/Applications"
 cp "$PROJECT_ROOT/packaging/macos-installation.txt" "$DMG_ROOT/安装说明.txt"
 DMG="$PROJECT_ROOT/dist/Mythlink-$APP_VERSION-macos-arm64.dmg"
 rm -f "$DMG"
+# LZMA disk images are supported on macOS 10.15+, below the app's minimum.
 hdiutil create -volname "Mythlink" -srcfolder "$DMG_ROOT" \
-    -ov -format UDZO "$DMG"
+    -ov -format ULMO "$DMG"
 if [[ "$APPLE_SIGNING_IDENTITY" != "-" ]]; then
     DMG_SIGN_FLAGS=(--force --timestamp --sign "$APPLE_SIGNING_IDENTITY")
     if [[ -n "${APPLE_SIGNING_KEYCHAIN:-}" ]]; then

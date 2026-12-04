@@ -56,7 +56,15 @@ datas += [
     (str(project_root / "packaging/funasr_tokenizer/__init__.py"), whisper_dir),
     (str(funasr_dir / "models/sense_voice/whisper_lib/tokenizer.py"), whisper_dir),
 ]
-datas += [(str(streaming_root), "third_party/streaming-sensevoice")]
+streaming_destination = "third_party/streaming-sensevoice"
+if platform.system() == 'Darwin':
+    datas.append((str(streaming_root / "LICENSE"), streaming_destination))
+    datas += [
+        (str(path), f"{streaming_destination}/{path.relative_to(streaming_root).parent.as_posix()}")
+        for path in sorted((streaming_root / "streaming_sensevoice").rglob("*.py"))
+    ]
+else:
+    datas.append((str(streaming_root), streaming_destination))
 datas += [
     (str(funasr_root / "model.py"), "third_party/Fun-ASR"),
     (str(funasr_root / "ctc.py"), "third_party/Fun-ASR"),
@@ -76,7 +84,6 @@ if platform.system() in {"Darwin", "Windows"}:
     datas += copy_metadata("opuslib")
 if platform.system() == "Darwin":
     binaries += collect_dynamic_libs('ring_mac_sdk')
-    binaries += collect_dynamic_libs('onnxruntime')
     node_root = project_root / ".runtime/node"
     if not (node_root / "bin/node").is_file():
         raise RuntimeError("Run bash scripts/install-node-macos.sh before packaging.")
@@ -255,6 +262,25 @@ def _used_qt_entry(item):
 
 a.binaries = [item for item in a.binaries if _used_qt_entry(item)]
 a.datas = [item for item in a.datas if _used_qt_entry(item)]
+if platform.system() == "Darwin":
+    def _used_macos_entry(item):
+        destination = item[0]
+        if destination == "onnxruntime/capi/libonnxruntime.1.21.0.dylib":
+            return False
+        # PyInstaller rewrites llama-server to resolve these libraries in the Frameworks root.
+        if destination.startswith(f"{llama_name}/") and destination.endswith(".dylib"):
+            return False
+        if destination.startswith("_sounddevice_data/portaudio-binaries/") and destination.endswith(".dll"):
+            return False
+        if destination.startswith("PySide6/Qt/lib/QtWebEngineCore.framework/"):
+            return destination.rsplit("/", 1)[-1] not in {
+                "qtwebengine_devtools_resources.pak", "v8_context_snapshot.x86_64.bin",
+            }
+        return True
+
+    a.binaries = [item for item in a.binaries if _used_macos_entry(item)]
+    a.datas = [item for item in a.datas if _used_macos_entry(item)]
+
 # Qt 6 on Windows links to the OS-provided, unsuffixed ICU API. A developer's
 # PATH may contain Poppler/Conda ICU binaries with the same filename but
 # version-suffixed exports; bundling those makes QtCore fail with WinError 127.
@@ -296,6 +322,11 @@ if platform.system() == "Darwin":
         bundle_identifier="com.proximic.voice",
         info_plist={
             "CFBundleDisplayName": "Mythlink",
+            "CFBundleURLTypes": [{
+                "CFBundleTypeRole": "Editor",
+                "CFBundleURLName": "com.proximic.voice.settings",
+                "CFBundleURLSchemes": ["mythlink"],
+            }],
             "CFBundleShortVersionString": app_version,
             "CFBundleVersion": app_version,
             "LSMinimumSystemVersion": os.environ.get(

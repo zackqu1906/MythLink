@@ -114,11 +114,15 @@ final class LocalClient: NSObject, IMKTextInput {
     func windowLevel() -> Int32 { 0 }
     func supportsProperty(_ property: TSMDocumentPropertyTag) -> Bool { !hideDocumentRanges }
     func uniqueClientIdentifierString() -> String! { UUID().uuidString }
-    func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer!) -> NSRect { testCaret }
+    func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer!) -> NSRect {
+        if testCaret != .zero { actualRange?.pointee = range }
+        return testCaret
+    }
 }
 // Use the real controller and transport without consulting another app's AX tree.
 final class LocalPrefixSelection: PrefixSelectionDriver {
     let editor: LocalClient
+    var afterSelecting: ((NSRange) -> Void)?
     init(_ editor: LocalClient) { self.editor = editor }
     var metadata: [String: Any] { [:] }
     func begin(_ operation: String) {}
@@ -129,6 +133,7 @@ final class LocalPrefixSelection: PrefixSelectionDriver {
         guard current(), editor.selection == caret,
               isValidRange(range, length: editor.text.utf16.count) else { return .uncertain("target_changed") }
         editor.selection = range
+        afterSelecting?(range)
         print("SELECTED_RANGE=\(range.location),\(range.length)")
         return .submitted
     }
@@ -163,7 +168,9 @@ IMEService.shared.activationForegroundPID = { ProcessInfo.processInfo.processIde
 #if canImport(CRime)
 func runRimeSmoke(sharedData: URL, userData: URL) {
     let app = NSApplication.shared
-    guard let runtime = RimeRuntime(sharedDataDirectory: sharedData, userDataDirectory: userData) else {
+    let vocabulary = userData.appendingPathComponent("hotwords.json")
+    guard let runtime = RimeRuntime(sharedDataDirectory: sharedData, userDataDirectory: userData,
+                                    vocabulary: vocabulary) else {
         check(false, "could not initialize the isolated Rime runtime")
         return
     }
@@ -179,6 +186,13 @@ func runRimeSmoke(sharedData: URL, userData: URL) {
                                      timestamp: 0, windowNumber: 0, context: nil, characters: characters,
                                      charactersIgnoringModifiers: characters, isARepeat: false, keyCode: UInt16(code))!
         return controller.handle(event, client: client)
+    }
+    func modifier(_ code: Int, _ flags: CGEventFlags, _ timestamp: UInt64) {
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: UInt16(code), keyDown: true)!
+        event.type = .flagsChanged
+        event.flags = flags
+        event.timestamp = timestamp
+        check(!controller.handle(NSEvent(cgEvent: event)!, client: client), "Rime intercepted a modifier event")
     }
     func type(_ keys: [(String, Int)]) {
         for (letter, code) in keys { check(key(letter, code), "Rime did not consume \(letter)") }
@@ -203,11 +217,18 @@ func runRimeSmoke(sharedData: URL, userData: URL) {
     }
     let savedLayout = RimeKeyboardPreferences.layout
     let savedFontSize = RimeKeyboardPreferences.fontSize
-    let savedToggle = RimeKeyboardPreferences.englishToggleEnabled
+    let pageMinusPlusKey = "MythlinkRimePageMinusPlus", pageBracketsKey = "MythlinkRimePageBrackets"
+    let secondThirdKey = "MythlinkRimeSelectSecondThird", fourthFifthKey = "MythlinkRimeSelectFourthFifth"
+    let asciiPunctuationKey = "MythlinkRimeASCIIPunctuation"
+    let shortcutKeys = ["MythlinkRimeEnglishToggleEnabled", "MythlinkRimeEnglishShortcut",
+                        "MythlinkRimePageShortcut", "MythlinkRimeCandidateShortcut",
+                        pageMinusPlusKey, pageBracketsKey, secondThirdKey, fourthFifthKey, asciiPunctuationKey]
+    let priorShortcuts = shortcutKeys.map { UserDefaults.standard.object(forKey: $0) }
+    shortcutKeys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
     defer {
         RimeKeyboardPreferences.layout = savedLayout
         RimeKeyboardPreferences.fontSize = savedFontSize
-        RimeKeyboardPreferences.englishToggleEnabled = savedToggle
+        for (key, value) in zip(shortcutKeys, priorShortcuts) { UserDefaults.standard.set(value, forKey: key) }
     }
     if let frame = NSScreen.main?.visibleFrame {
         client.testCaret = NSRect(x: frame.midX, y: frame.midY, width: 1, height: 18)
@@ -251,30 +272,186 @@ func runRimeSmoke(sharedData: URL, userData: URL) {
     check(client.text == "前你好你你好后" && !isValidRange(client.marked), "double pinyin commit failed: \(client.text)")
 
     let toggle: NSEvent.ModifierFlags = [.control, .shift]
-    RimeKeyboardPreferences.englishToggleEnabled = false
+    UserDefaults.standard.set(false, forKey: "MythlinkRimeEnglishToggleEnabled")
     check(!key(" ", 49, modifiers: toggle) && RimeKeyboardMode.current == .doublePinyin,
-          "disabled English shortcut changed the input mode")
-    RimeKeyboardPreferences.englishToggleEnabled = true
+          "disabled legacy English shortcut changed the input mode")
+    UserDefaults.standard.set(true, forKey: "MythlinkRimeEnglishToggleEnabled")
     check(key(" ", 49, modifiers: toggle), "Chinese-to-English shortcut was not consumed")
     let writes = client.writes
     check(!key("a", 0) && client.writes == writes, "English mode intercepted normal typing")
     check(key(" ", 49, modifiers: toggle), "English-to-Chinese shortcut was not consumed")
+    modifier(kVK_Shift, [], 0)
+    RimeKeyboardPreferences.englishShortcut = .shift
+    check(controller.recognizedEvents(client) & Int(NSEvent.EventTypeMask.flagsChanged.rawValue) != 0,
+          "Rime did not request modifier events from IMK")
+    modifier(kVK_Shift, .maskShift, 1_000_000_000)
+    modifier(kVK_Shift, [], 1_100_000_000)
+    check(RimeKeyboardMode.current == .english, "a plain Shift tap did not switch to English")
+    modifier(kVK_Shift, .maskShift, 2_000_000_000)
+    check(!key("A", kVK_ANSI_A, modifiers: .shift), "Rime intercepted uppercase English typing")
+    modifier(kVK_Shift, [], 2_100_000_000)
+    check(RimeKeyboardMode.current == .english, "Shift+letter switched the input mode")
+    modifier(kVK_Shift, .maskShift, 3_000_000_000)
+    modifier(kVK_Control, [.maskShift, .maskControl], 3_050_000_000)
+    check(!key(" ", kVK_Space, modifiers: toggle), "Shift mode still intercepted Control+Shift+Space")
+    modifier(kVK_Control, .maskShift, 3_100_000_000)
+    modifier(kVK_Shift, [], 3_150_000_000)
+    check(RimeKeyboardMode.current == .english, "a modifier chord switched the input mode")
+    modifier(kVK_Shift, .maskShift, 4_000_000_000)
+    modifier(kVK_Shift, [], 5_000_000_000)
+    check(RimeKeyboardMode.current == .english, "holding Shift switched the input mode")
+    modifier(kVK_RightShift, .maskShift, 6_000_000_000)
+    modifier(kVK_RightShift, [], 6_100_000_000)
+    check(RimeKeyboardMode.current == .doublePinyin, "right Shift did not restore the last Chinese schema")
+    RimeKeyboardPreferences.englishShortcut = .disabled
+    modifier(kVK_Shift, .maskShift, 7_000_000_000)
+    modifier(kVK_Shift, [], 7_100_000_000)
+    check(RimeKeyboardMode.current == .doublePinyin, "disabled Shift tap switched the input mode")
     selectMode(0)
     type(nihao)
     check(key("\u{1b}", 53), "Rime did not consume Escape while composing")
     check(client.text == "前你好你你好后" && !isValidRange(client.marked), "Escape left unconfirmed keyboard text")
     check(!key("c", 8, modifiers: .command), "Rime intercepted the app's copy shortcut")
 
+    if let reference = RimeSession(runtime: runtime), reference.selectSchema(.pinyin) {
+        let defaults = UserDefaults.standard
+        check(RimeKeyboardPreferences.pageMinusPlus && !RimeKeyboardPreferences.pageBrackets
+            && !RimeKeyboardPreferences.selectSecondThird && !RimeKeyboardPreferences.selectFourthFifth,
+            "independent shortcuts did not use their defaults")
+        defaults.set("brackets", forKey: "MythlinkRimePageShortcut")
+        defaults.set("punctuation", forKey: "MythlinkRimeCandidateShortcut")
+        check(RimeKeyboardPreferences.pageMinusPlus && RimeKeyboardPreferences.pageBrackets
+            && RimeKeyboardPreferences.selectSecondThird && RimeKeyboardPreferences.selectFourthFifth,
+            "legacy shortcuts did not migrate")
+        defaults.set(false, forKey: pageBracketsKey)
+        defaults.set(false, forKey: secondThirdKey)
+        check(!RimeKeyboardPreferences.pageBrackets && !RimeKeyboardPreferences.selectSecondThird
+            && RimeKeyboardPreferences.selectFourthFifth, "explicit false did not override the legacy shortcut")
+
+        typealias Key = (String, Int, NSEvent.ModifierFlags)
+        let shi = [("s", kVK_ANSI_S), ("h", kVK_ANSI_H), ("i", kVK_ANSI_I)]
+        let minus: Key = ("-", kVK_ANSI_Minus, []), plus: Key = ("+", kVK_ANSI_Equal, .shift)
+        let equal: Key = ("=", kVK_ANSI_Equal, []), keypadPlus: Key = ("+", kVK_ANSI_KeypadPlus, .numericPad)
+        let keypadMinus: Key = ("-", kVK_ANSI_KeypadMinus, .numericPad)
+        let left: Key = ("[", kVK_ANSI_LeftBracket, []), right: Key = ("]", kVK_ANSI_RightBracket, [])
+        let pageUp: Key = ("", kVK_PageUp, []), pageDown: Key = ("", kVK_PageDown, [])
+        let second: Key = ("；", kVK_ANSI_Semicolon, []), third: Key = ("‘", kVK_ANSI_Quote, [])
+        let fourth: Key = ("，", kVK_ANSI_Comma, []), fifth: Key = ("。", kVK_ANSI_Period, [])
+        let number: Key = ("1", kVK_ANSI_1, []), space: Key = (" ", kVK_Space, [])
+        let originalText = client.text, originalSelection = client.selection
+
+        func resetEditor() {
+            client.text = originalText
+            client.selection = originalSelection
+        }
+        func press(_ stroke: Key) -> Bool {
+            key(stroke.0, stroke.1, modifiers: stroke.2)
+        }
+        func referenceCandidates(secondPage: Bool) -> [String] {
+            reference.clear()
+            var candidates: [String] = []
+            for letter in "shi".utf8 { candidates = reference.processKey(Int32(letter)).composition?.candidates ?? [] }
+            if secondPage {
+                let next = reference.processKey(0xff56).composition?.candidates ?? []
+                check(!next.isEmpty && next != candidates, "pinyin fixture did not produce a second candidate page")
+                return next
+            }
+            return candidates
+        }
+
+        for preference in [pageMinusPlusKey, pageBracketsKey, secondThirdKey, fourthFifthKey] {
+            defaults.set(true, forKey: preference)
+        }
+        for (pages, choice, index, useSecondPage) in [
+            ([plus], second, 1, true),
+            ([right, minus], third, 2, false),
+            ([plus, left], fourth, 3, false),
+            ([keypadPlus, keypadMinus, equal], fifth, 4, true),
+            ([pageDown, pageUp], number, 0, false),
+            ([], space, 0, false)
+        ] {
+            let candidates = referenceCandidates(secondPage: useSecondPage)
+            check(candidates.indices.contains(index), "expected pinyin candidate is missing")
+            type(shi)
+            for page in pages { check(press(page), "Rime did not consume a configured paging key") }
+            check(press(choice), "Rime did not consume a configured selection key")
+            let committed = (originalText as NSString).replacingCharacters(in: originalSelection, with: candidates[index])
+            check(client.text == committed && !isValidRange(client.marked),
+                  "Rime \(choice.0) selected the wrong page candidate: got \(client.text), expected \(committed)")
+            resetEditor()
+        }
+
+        func checkUnboundPunctuation(_ stroke: Key, stockBinding: Bool = true) {
+            let firstPage = referenceCandidates(secondPage: false)
+            let primary = stockBinding ? reference.finish().commit ?? "" : ""
+            check(!stockBinding || primary == firstPage.first, "punctuation fixture could not commit its current candidate")
+            let punctuation = reference.processKey(Int32(stroke.0.utf8.first!))
+            let suffix = (punctuation.commit ?? "")
+                + (punctuation.composition == nil ? "" : reference.finish().commit ?? "")
+                + (punctuation.handled ? "" : stroke.0)
+            check(!suffix.isEmpty, "punctuation fixture did not provide text for \(stroke.0)")
+            type(shi)
+            let handled = press(stroke)
+            check(handled == punctuation.handled, "Rime handled \(stroke.0) differently from ordinary punctuation")
+            if !handled { client.insertText(stroke.0, replacementRange: unspecifiedRange) }
+            if isValidRange(client.marked) {
+                check(press(space), "Rime did not finish the ordinary punctuation candidate")
+            }
+            let committed = (originalText as NSString).replacingCharacters(in: originalSelection, with: primary + suffix)
+            check(client.text == committed && !isValidRange(client.marked),
+                  "disabled shortcut \(stroke.0) still changed candidate pages: got \(client.text), expected \(committed)")
+            resetEditor()
+        }
+
+        defaults.set(false, forKey: pageMinusPlusKey)
+        defaults.set(false, forKey: fourthFifthKey)
+        for punctuation: Key in [minus, equal, (",", kVK_ANSI_Comma, []), (".", kVK_ANSI_Period, [])] {
+            checkUnboundPunctuation(punctuation)
+        }
+        defaults.set(false, forKey: secondThirdKey)
+        for punctuation: Key in [(";", kVK_ANSI_Semicolon, []), ("'", kVK_ANSI_Quote, [])] {
+            checkUnboundPunctuation(punctuation, stockBinding: false)
+        }
+        defaults.set(true, forKey: asciiPunctuationKey)
+        reference.setASCIIPunctuation(true)
+        checkUnboundPunctuation((".", kVK_ANSI_Period, []))
+        defaults.set(false, forKey: asciiPunctuationKey)
+        reference.setASCIIPunctuation(false)
+        defaults.set(false, forKey: pageBracketsKey)
+        checkUnboundPunctuation(right, stockBinding: false)
+
+        defaults.set(true, forKey: secondThirdKey)
+        for modifier: NSEvent.ModifierFlags in [.command, .control, .option] {
+            type(shi)
+            check(!key(";", kVK_ANSI_Semicolon, modifiers: modifier),
+                  "Rime intercepted a command, control or option chord")
+            resetEditor()
+        }
+        print("PASS independent paging and candidate shortcuts, stock paging overrides and ordinary punctuation")
+    } else {
+        check(false, "pinyin candidate shortcut fixture could not initialize")
+    }
+
     type(nihao)
     let id = currentClientID(controller)
     controller.receive(["type": "begin", "client_id": id, "utterance_id": "after-keyboard", "seq": 1])
     check(client.text == "前你好你你好你好后" && !isValidRange(client.marked), "dictation began with unresolved keyboard preedit: \(client.text)")
+    RimeKeyboardPreferences.englishShortcut = .shift
+    modifier(kVK_Shift, .maskShift, 8_000_000_000)
+    modifier(kVK_Shift, [], 8_100_000_000)
+    check(RimeKeyboardMode.current == .pinyin, "Shift tap switched modes while dictation was listening")
     controller.receive(["type": "update", "client_id": id, "utterance_id": "after-keyboard", "seq": 2,
                         "text": "语音", "final": false])
     check(client.text == "前你好你你好你好语音后" && isValidRange(client.marked), "voice partial did not take over at the keyboard caret")
     controller.receive(["type": "update", "client_id": id, "utterance_id": "after-keyboard", "seq": 3,
                         "text": "语音完成", "final": true])
     check(client.text == "前你好你你好你好语音完成后" && !isValidRange(client.marked), "voice commit overwrote keyboard text")
+    modifier(kVK_Shift, .maskShift, 9_000_000_000)
+    modifier(kVK_Shift, [], 9_100_000_000)
+    check(RimeKeyboardMode.current == .english, "Shift tap did not switch modes after the dictation commit")
+    modifier(kVK_Shift, .maskShift, 10_000_000_000)
+    modifier(kVK_Shift, [], 10_100_000_000)
+    check(RimeKeyboardMode.current == .pinyin, "Shift tap did not restore pinyin after the dictation commit")
 
     type(nihao)
     let reentrantBegin = "during-keyboard-commit"
@@ -287,7 +464,243 @@ func runRimeSmoke(sharedData: URL, userData: URL) {
     check(currentSession(controller)?.utteranceID == reentrantBegin && currentSession(controller)?.phase == .listening,
           "reentrant voice begin was not delivered after the keyboard commit")
     controller.deactivateServer(client)
-    print("PASS Rime pinyin, Wubi, double pinyin, English shortcut and keyboard/dictation handoff")
+    print("PASS Rime pinyin, Wubi, double pinyin, configurable shortcuts and keyboard/dictation handoff")
+    runWubiCandidateCodeSmoke(runtime: runtime)
+    runKeyboardPolishSmoke(runtime: runtime)
+    runRimeVocabularySmoke(runtime: runtime, vocabulary: vocabulary)
+}
+
+func runWubiCandidateCodeSmoke(runtime: RimeRuntime) {
+    let key = "MythlinkRimeWubiShowCodes"
+    let defaults = UserDefaults.standard
+    let previous = defaults.object(forKey: key)
+    defaults.removeObject(forKey: key)
+    defer { defaults.set(previous, forKey: key) }
+    guard let session = RimeSession(runtime: runtime), session.selectSchema(.wubi) else {
+        check(false, "could not select Wubi for the candidate code test")
+        return
+    }
+
+    func type(_ input: String) -> RimeComposition? {
+        session.clear()
+        return input.utf8.reduce(nil) { _, code in session.processKey(Int32(code)).composition }
+    }
+
+    check(type("zwo")?.candidateCodes == [], "Wubi candidate codes did not default to off")
+    defaults.set(true, forKey: key)
+    guard let reverse = type("zwo") else {
+        check(false, "Wubi z lookup did not produce candidate context")
+        return
+    }
+    check(reverse.candidates.first == "我" && reverse.candidateCodes.first == "q / trn / trnt",
+          "Wubi reverse lookup did not show Rime's actual codes")
+
+    if let frame = NSScreen.main?.visibleFrame {
+        let panel = RimeCandidatePanel()
+        panel.update(reverse, caret: NSRect(x: frame.midX, y: frame.midY, width: 1, height: 16), clientLevel: 0)
+        let window = NSApp.windows.first { $0 is NSPanel && $0.isVisible }
+        let rows = window?.contentView?.subviews.first as? NSStackView
+        let button = rows?.arrangedSubviews.first as? NSButton
+        check(button?.title.hasSuffix("我  q / trn / trnt") == true, "Wubi code is missing from the native panel")
+        panel.hide()
+    }
+    check(session.selectCandidate(0).commit == "我", "the Wubi label leaked into committed text")
+
+    let regular = type("trn")
+    check(regular?.candidates.first == "我" && regular?.candidateCodes.first == "trnt",
+          "normal Wubi mode must look up the candidate's stored full code")
+    let phrase = type("khlg")
+    check(phrase?.candidates.first == "中国" && phrase?.candidateCodes.first == "khlg",
+          "Wubi phrase code is missing")
+    check(session.selectSchema(.pinyin) && type("nihao")?.candidateCodes == [], "Wubi hints leaked into Pinyin")
+    check(session.selectSchema(.doublePinyin) && type("nihc")?.candidateCodes == [], "Wubi hints leaked into double Pinyin")
+    check(session.selectSchema(.wubi), "could not reselect Wubi")
+    defaults.set(false, forKey: key)
+    check(type("trn")?.candidateCodes == [], "turning off Wubi codes did not take effect")
+    print("PASS Wubi 86 candidate codes, real z-lookup aliases, separate panel labels and clean commits")
+}
+
+func runKeyboardPolishSmoke(runtime: RimeRuntime) {
+    let service = IMEService.shared
+    let savedActivationPID = service.activationForegroundPID
+    let savedFront = service.inputContextForeground
+    let defaults = UserDefaults.standard
+    let enabledKey = "MythlinkRimeKeyboardPolishEnabled"
+    let savedEnabled = defaults.object(forKey: enabledKey)
+    let controller = ProxiMicInputController(), client = LocalClient()
+    var events: [[String: Any]] = []
+    var mutateWhenSelected = false
+    service.activationForegroundPID = { 501 }
+    service.inputContextForeground = { ("test.activation", 501) }
+    controller.makeKeyboardSession = { RimeSession(runtime: runtime) }
+    controller.makeSelectionDriver = { _, _, _ in
+        let driver = LocalPrefixSelection(client)
+        driver.afterSelecting = { range in
+            if mutateWhenSelected, range.length > 0 { client.text = "前文〔已改〕后文" }
+        }
+        return driver
+    }
+    controller.sendKeyboardPolishForTesting = { events.append($0) }
+    defer {
+        controller.deactivateServer(client)
+        defaults.set(savedEnabled, forKey: enabledKey)
+        service.activationForegroundPID = savedActivationPID
+        service.inputContextForeground = savedFront
+    }
+
+    func key(_ characters: String, _ code: Int, modifiers: NSEvent.ModifierFlags = []) -> Bool {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+            timestamp: 0, windowNumber: 0, context: nil, characters: characters,
+            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: UInt16(code))!
+        return controller.handle(event, client: client)
+    }
+    func seed() {
+        check(!key("c", kVK_ANSI_C, modifiers: .command), "native recovery chord was intercepted")
+        client.text = "前文后文"
+        client.selection = NSRange(location: 2, length: 0)
+    }
+    func typePhrase() {
+        for _ in 0..<2 {
+            for (letter, code) in [("n", kVK_ANSI_N), ("i", kVK_ANSI_I), ("h", kVK_ANSI_H), ("a", kVK_ANSI_A), ("o", kVK_ANSI_O)] {
+                check(key(letter, code), "keyboard polish fixture could not type \(letter) in \(RimeKeyboardMode.current) with \(client.text)")
+            }
+            check(key(" ", kVK_Space), "polish enabled interfered with a keyboard commit")
+        }
+        check(client.text == "前文你好你好后文", "unexpected source phrase \(client.text)")
+    }
+    func runLoop(for duration: TimeInterval, until condition: () -> Bool = { false }) {
+        let deadline = Date(timeIntervalSinceNow: duration)
+        while !condition(), Date() < deadline {
+            _ = RunLoop.current.run(mode: .default, before: min(deadline, Date(timeIntervalSinceNow: 0.03)))
+        }
+    }
+    func waitForIdle() { runLoop(for: 1.35) }
+    func request() -> [String: Any]? {
+        events.last { $0["type"] as? String == "keyboard_polish_request" }
+    }
+    func reply(_ request: [String: Any]?, suggestions: [String] = ["您好。", "你好，很高兴见到你。"]) {
+        controller.receive(["type": "keyboard_polish_result", "client_id": currentClientID(controller),
+            "request_id": request?["request_id"] as? String ?? "stale", "suggestions": suggestions])
+    }
+    func panel() -> NSPanel? {
+        NSApplication.shared.windows.first { $0 is NSPanel && $0.isVisible } as? NSPanel
+    }
+
+    controller.activateServer(client)
+    runLoop(for: 0.5, until: { controller.permitsContextKey })
+    check(controller.permitsContextKey, "keyboard polish fixture did not activate")
+    defaults.set(false, forKey: enabledKey)
+    seed()
+    typePhrase()
+    waitForIdle()
+    check(events.isEmpty, "keyboard text left the native controller with polish disabled")
+
+    defaults.set(true, forKey: enabledKey)
+    seed()
+    typePhrase()
+    check(request() == nil, "keyboard polish requested before idle")
+    waitForIdle()
+    let first = request()
+    check(first?["text"] as? String == "你好你好" && first?["context_before"] as? String == "前文"
+          && first?["context_after"] as? String == "后文", "keyboard request included the wrong phrase or context")
+    let beforeReply = client.writes
+    client.selection = NSRange(location: 0, length: 0)
+    reply(first)
+    check(client.writes == beforeReply && panel() == nil, "a shifted caret accepted or showed a stale keyboard preview")
+
+    if let frame = NSScreen.main?.visibleFrame {
+        client.testCaret = NSRect(x: frame.midX, y: frame.midY, width: 1, height: 18)
+        seed()
+        typePhrase()
+        waitForIdle()
+        let live = request()
+        let before = client.writes
+        reply(live)
+        let rows = panel()?.contentView?.subviews.first as? NSStackView
+        let labels = rows?.arrangedSubviews.compactMap { ($0 as? NSButton)?.title }
+        check(labels == ["⌥1  您好。", "⌥2  你好，很高兴见到你。"], "keyboard polish options or shortcuts were missing")
+        check(client.writes == before, "showing a keyboard suggestion rewrote the document")
+        check(key("2", kVK_ANSI_2, modifiers: .option), "keyboard polish shortcut did not select a visible option")
+        check(client.text == "前文你好，很高兴见到你。后文" && client.lastReplacement?.1 == NSRange(location: 2, length: 4),
+              "selecting a keyboard option replaced more than the owned phrase")
+        check(panel() == nil, "selected keyboard suggestion remained visible")
+
+        seed()
+        typePhrase()
+        waitForIdle()
+        reply(request())
+        mutateWhenSelected = true
+        let beforeMismatch = client.writes
+        check(key("1", kVK_ANSI_1, modifiers: .option), "invalidated preview leaked its shortcut to the editor")
+        check(client.writes == beforeMismatch && client.text == "前文〔已改〕后文"
+              && client.selection == NSRange(location: 6, length: 0),
+              "a mismatched selection wrote a suggestion or left the original text selected")
+        mutateWhenSelected = false
+        print("PASS AppKit keyboard polish options, explicit selection and caret restoration")
+    }
+
+    seed()
+    typePhrase()
+    waitForIdle()
+    let pending = request()
+    _ = key("n", kVK_ANSI_N)
+    check(events.last?["type"] as? String == "keyboard_polish_cancel"
+          && events.last?["request_id"] as? String == pending?["request_id"] as? String,
+          "continued typing did not cancel the pending keyboard request")
+    let duringPreedit = client.writes
+    reply(pending)
+    check(client.writes == duringPreedit && isValidRange(client.marked), "late keyboard result interrupted regular Rime composition")
+    check(key("\u{1b}", kVK_Escape), "could not dismiss the test Rime composition")
+    seed()
+    typePhrase()
+    waitForIdle()
+    defaults.set(false, forKey: enabledKey)
+    let beforeToggleReply = client.writes
+    reply(request())
+    check(client.writes == beforeToggleReply && panel() == nil, "turning off keyboard polish let a pending result through")
+    print("PASS idle keyboard polish context, stale results, continued typing and opt-out")
+}
+
+func runRimeVocabularySmoke(runtime: RimeRuntime, vocabulary: URL) {
+    let word = "青瓜青瓜"
+    let personalAlias = "JiuJiuLi"
+    let codesKey = "MythlinkRimeWubiShowCodes"
+    let priorCodes = UserDefaults.standard.object(forKey: codesKey)
+    UserDefaults.standard.set(true, forKey: codesKey)
+    defer { UserDefaults.standard.set(priorCodes, forKey: codesKey) }
+    func saveWord(enabled: Bool) {
+        let payload = Data("""
+            {"version":2,"entries":[{"word":"\(word)","enabled":true},{"word":"\(personalAlias)","enabled":\(enabled)}]}
+            """.utf8)
+        try! payload.write(to: vocabulary, options: .atomic)
+    }
+
+    guard let session = RimeSession(runtime: runtime) else {
+        check(false, "could not open a session for the shared-vocabulary test")
+        return
+    }
+    func typeCode(_ code: String) -> RimeComposition? {
+        var composition: RimeComposition?
+        for key in code.utf8 { composition = session.processKey(Int32(key)).composition }
+        return composition
+    }
+    saveWord(enabled: true)
+    for (schema, code) in [(RimeSchema.pinyin, "qingguaqinggua"), (.wubi, "grgr"), (.doublePinyin, "qkgxqkgx")] {
+        check(session.selectSchema(schema), "could not select \(schema) for shared-vocabulary test")
+        let candidates = typeCode(code)
+        check(candidates?.candidates.first == word, "enabled hotword not shown in \(schema) for \(code)")
+        if schema == .wubi {
+            check(candidates?.candidateCodes.first == code, "shared Wubi candidate did not show its exact matched code")
+        }
+        check(session.processKey(49).commit == word, "shared candidate did not commit with its displayed selection key")
+    }
+    check(session.selectSchema(.pinyin), "could not restore pinyin")
+    check(typeCode("jiujiuli")?.candidates.first == personalAlias, "the enabled literal alias did not surface")
+    check(session.processKey(32).commit == personalAlias, "Space did not commit the shared alias")
+    saveWord(enabled: false)
+    let disabled = typeCode("jiujiuli")?.candidates ?? []
+    check(!disabled.contains(personalAlias), "disabled hotword stayed in the keyboard vocabulary: \(disabled)")
+    print("PASS shared words across all Chinese schemas and live removal from candidates")
 }
 #endif
 

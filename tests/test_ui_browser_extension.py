@@ -7,7 +7,7 @@ import json
 from PySide6.QtCore import QUrl
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtWidgets import QApplication
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QGuiApplication, QImage
 import pytest
 
 from proximic_ring.ui.desktop.browser_extension_controller import BrowserExtensionController
@@ -17,6 +17,19 @@ from test_gesture_scenes import presentation
 from test_application_menus import configure
 from test_ring_gestures import request
 from test_inline_ui import inline_ui
+from test_ui_shell import visual_child
+
+
+@pytest.fixture(autouse=True)
+def mock_application_icons(monkeypatch):
+    from proximic_ring.ui.desktop import application_icons
+
+    def icon(*_):
+        image = QImage(24, 24, QImage.Format.Format_ARGB32)
+        image.fill(0)
+        return image
+
+    monkeypatch.setattr(application_icons, "native_application_icon", icon)
 
 
 @pytest.fixture(autouse=True)
@@ -74,7 +87,8 @@ def test_connection_color_and_long_status_keep_browser_buttons_inside_settings(i
     bridge._safari_state='unavailable';bridge.changed.emit()
     root.resize(*size);root.show()
     def item(name):
-        value=root.findChild(QObject,name);assert value is not None,name
+        value=root.findChild(QObject,name) or visual_child(root.contentItem(), name)
+        assert value is not None,name
         return value
     dialog=item('runtimeSettingsDialog');QMetaObject.invokeMethod(dialog,'open');QTest.qWait(80)
     QMetaObject.invokeMethod(item('settingsBrowserEntry'),'click');QTest.qWait(60)
@@ -275,20 +289,11 @@ def test_setup_guide_precedes_navigation_and_keeps_steps_and_actions_accessible(
     bridge._safari_state = 'unavailable'
     root.resize(*size); root.show()
     def item(name):
-        value = root.findChild(QObject, name)
+        value = root.findChild(QObject, name) or visual_child(root.contentItem(), name)
         if value is None:
-            # Repeater delegates belong to the visual tree, while the popup
-            # itself remains in the QObject tree of the settings page.
-            def visual(current):
-                if current.objectName() == name:
-                    return current
-                for child in current.childItems():
-                    match = visual(child)
-                    if match is not None:
-                        return match
             popup = root.findChild(QObject, 'browserExtensionSetup')
             if popup is not None:
-                value = visual(popup.property('contentItem'))
+                value = visual_child(popup.property('contentItem'), name)
         assert value is not None, name
         return value
     def click(name):

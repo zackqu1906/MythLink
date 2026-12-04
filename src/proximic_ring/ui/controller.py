@@ -397,6 +397,8 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
         from .shared.startup import StartupController
         self._startup = StartupController(self)
         self._menu_bar_status_info = self._settings.value("ui/menuBarStatusInfo", True, type=bool)
+        self._voice_input_nav_expanded = self._bool_setting("ui/voiceInputNavExpanded", True)
+        self._voice_notes_nav_expanded = self._bool_setting("ui/voiceNotesNavExpanded", False)
         self._connected = False
         self._firmware_update_busy = False
         self._battery_percentage = -1
@@ -851,7 +853,7 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
         text_processor = OpenAICompatibleTextProcessor()
         self._voice_notes = VoiceNotesController(
             app_data_root() / "data" / "voice-notes", self._voice_note_configuration,
-            text_processor.summarize_voice_note, self, play_audio=self._play_voice_file,
+            text_processor.format_voice_note, self, play_audio=self._play_voice_file,
         )
         self.playingVoiceChanged.connect(
             lambda: self._voice_notes.set_playing_path(self._playing_voice_path)
@@ -871,7 +873,9 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
         self._init_automatic_voice()
         self._init_voice_capture()
         from .voice.dictation_preview import DictationPreviewController
+        from .voice.keyboard_polish import KeyboardPolishController
         self._dictation_preview = DictationPreviewController(self)
+        self._keyboard_polish = KeyboardPolishController(self, text_processor.suggest_keyboard_polish)
         self._inline_input.set_automatic_polish(self._bool_setting("input/automaticPolish", DEFAULT_AUTOMATIC_POLISH))
         self._inline_input.began.connect(self._begin_voice_capture)
         from .voice.tutorial_controller import VoiceTutorialController
@@ -3556,6 +3560,22 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
         return self._hotwords
 
     @Property(bool, notify=settingsChanged)
+    def voiceInputNavExpanded(self) -> bool:
+        return self._voice_input_nav_expanded
+
+    @voiceInputNavExpanded.setter
+    def voiceInputNavExpanded(self, value: bool) -> None:
+        self._set_setting("_voice_input_nav_expanded", value, "ui/voiceInputNavExpanded")
+
+    @Property(bool, notify=settingsChanged)
+    def voiceNotesNavExpanded(self) -> bool:
+        return self._voice_notes_nav_expanded
+
+    @voiceNotesNavExpanded.setter
+    def voiceNotesNavExpanded(self, value: bool) -> None:
+        self._set_setting("_voice_notes_nav_expanded", value, "ui/voiceNotesNavExpanded")
+
+    @Property(bool, notify=settingsChanged)
     def desktopOutputEnabled(self) -> bool:
         return self._desktop_output
 
@@ -4001,6 +4021,7 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
         self._reset_battery_state()
 
         self._disconnect_event = threading.Event()
+        self._voice_notes.set_sync_status("")
         self._connection_cancel_requested = False
         self._connection_outcome = "disconnected"
         self._connection_error = ""
@@ -4959,6 +4980,7 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
         self.dismissRingDisconnectNotice()
         self._cancel_pending_text_processing()
         self._dictation_preview.close()
+        self._keyboard_polish.close()
         self._voice_notes.close()
         self._text_processing_worker.close(wait=False)
         self._hotwords.close()
@@ -5607,6 +5629,7 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
     def _apply_runtime_disconnected(self, connection=None) -> None:
         if (connection is not None and connection is not self._disconnect_event) or not self._runtime_active:
             return
+        self._voice_notes.set_sync_status("")
         was_recognizing = self._recognition_enabled
         self._stop_device_interaction()
         if self._connection_cancel_requested:

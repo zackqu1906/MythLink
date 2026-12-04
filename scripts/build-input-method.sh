@@ -23,7 +23,7 @@ if [[ "${MYTHLINK_ENABLE_RIME:-0}" == 1 ]]; then
   RIME_ROOT="$TASK_ROOT/.runtime/rime"
   RIME_LIB="$APP_BUNDLE/Contents/Frameworks/librime.1.dylib"
   mkdir -p "$APP_BUNDLE/Contents/Frameworks"
-  cp "$RIME_ROOT/lib/librime.1.dylib" "$RIME_LIB"
+  xcrun lipo "$RIME_ROOT/lib/librime.1.dylib" -thin "$TARGET_ARCH" -output "$RIME_LIB"
   codesign "${MYTHLINK_CODESIGN_FLAGS[@]}" "$RIME_LIB"
   RIME_FLAGS=(-I "$TASK_ROOT/native/ProxiMicInput/CRime" -Xcc "-I$RIME_ROOT/include" \
     "$RIME_LIB" -Xlinker -rpath -Xlinker '@executable_path/../Frameworks')

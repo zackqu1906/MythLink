@@ -16,9 +16,11 @@
 
 组件输出到 `.build/input-method/ProxiMicInput.app`。`scripts/build-macos.sh` 调用同一入口，并将该组件及 `InputMethodAdmin` 放入主应用。构建号从 72 基线按源码和工具链指纹递增；相同输入沿用已有构建号。错误标签与选区日志文件名读取实际构建号，不固定为 B72。普通组件构建不会安装或切换输入法。
 
-## Rime 中文键盘试用
+## Rime 中文键盘
 
-在 macOS 上准备词库并构建输入法。第一步下载固定版本的 Rime 和方案原始数据，在本机预编译词库。签名使用本项目现有的 macOS 构建配置。
+完整 macOS 安装包默认包含 Rime。`scripts/build-macos.sh` 会准备固定版本的引擎和预编译词库，再构建输入法。语音专用安装包可用 `MYTHLINK_ENABLE_RIME=0` 构建。
+
+如需单独开发和测试输入法，先准备词库，再显式启用 Rime 构建。签名使用本项目现有的 macOS 构建配置。
 
 ```sh
 bash scripts/setup-rime-macos.sh
@@ -26,11 +28,17 @@ MYTHLINK_ENABLE_RIME=1 /bin/zsh scripts/build-input-method.sh
 MYTHLINK_ENABLE_RIME=1 bash scripts/start-ui.sh
 ```
 
-在 MythLink 设置中安装或更新输入法，再选中 macOS 菜单栏里的「Mythlink 语音」。在同一输入源菜单可选「拼音」「五笔 86」「小鹤双拼」和「英文」。按 `Control + Shift + Space` 在英文和上一次选用的中文方案间切换。候选可用空格、数字或鼠标选取，`Page Up`／`Page Down` 翻页，`Esc` 取消组字。启动听写前，输入法会先确认当前键盘组字，再从同一光标位置开始听写。
+在 MythLink 设置中安装或更新输入法，再选中 macOS 菜单栏里的「MythLink输入法」。在同一输入源菜单可选「拼音」「五笔 86」「小鹤双拼」和「英文」。按 `Control + Shift + Space` 在英文和上一次选用的中文方案间切换。候选可用空格、数字或鼠标选取，`Page Up`／`Page Down` 翻页，`Esc` 取消组字。启动听写前，输入法会先确认当前键盘组字，再从同一光标位置开始听写。
 
-从 MythLink 应用的「设置 → 键盘输入」或 macOS 输入法菜单的「输入法设置…」可打开同一个设置窗口。可调整中文方案、候选横排或竖排、候选字号、中文或英文标点和中英文切换快捷键开关。
+从 MythLink 应用的「设置 → 键盘输入」或 macOS 输入法菜单的「输入法设置…」可打开同一页偏好设置。可调整输入方案、候选布局和字号、标点样式，也可设置单按 Shift 切换中英文。
 
-键盘组字和用户词频在本机处理。Rime 用户目录为 `~/Library/Application Support/Mythlink/Rime`。试用版默认使用朙月拼音简化字，双拼固定使用小鹤键位。要将 Rime 放入完整 macOS 安装包，构建时同样设置 `MYTHLINK_ENABLE_RIME=1`。
+候选翻页默认开启 `-` / `+`，可同时勾选 `[` / `]`。选词快捷键可以独立勾选 `;` / `'` 选择第 2、3 项，以及 `,` / `.` 选择第 4、5 项。数字键和 `Page Up` / `Page Down` 始终可用。
+
+中文方案选择「五笔 86」后，可开启「显示五笔编码」。候选字词及 `z` 加拼音的反查结果会在右侧显示可用的五笔编码。
+
+「设置 → 键盘 AI」中的「润色建议」默认关闭。打开开关并配置文本处理服务后，用 Rime 提交中文并停顿时，可将刚输入的文字及当前输入框邻近的前后文交给模型生成建议。点击候选或按 `⌥1`、`⌥2`、`⌥3` 替换，继续打字或按 `Esc` 可收起建议。可先在 macOS 自带的「文本编辑」试用。其他编辑器需要已授权辅助功能，并能确认原文和选区。
+
+「个人热词库」里启用的手动词和自动学习词也参与键盘候选。键盘组字和 Rime 用户词频在本机处理，Rime 用户目录为 `~/Library/Application Support/Mythlink/Rime`。默认使用朙月拼音简化字，双拼使用小鹤键位。
 
 准备词库后可运行 `/bin/zsh scripts/test-input-method.sh --rime`，在本地 IMK 测试编辑器里核对三种输入方案和听写接续。
 

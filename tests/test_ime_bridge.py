@@ -48,6 +48,29 @@ def wait_until(predicate):
     assert predicate()
 
 
+def test_keyboard_polish_routes_correlated_messages_and_pins_reply_epoch(bridge):
+    server, messages = bridge
+    sock, stream = connect(server)
+    try:
+        epoch = receive(stream)["epoch"]
+        request = dict(type="keyboard_polish_request", epoch=epoch, client_id="text-field",
+                       request_id="polish-id", text="上下文变了", context_before="会议中", context_after="。")
+        cancel = dict(type="keyboard_polish_cancel", epoch=epoch, client_id="text-field", request_id="polish-id")
+        send(stream, request)
+        send(stream, cancel)
+        wait_until(lambda: cancel in messages)
+        assert messages[-2:] == [request, cancel]
+
+        result = dict(type="keyboard_polish_result", epoch=epoch, client_id="text-field",
+                      request_id="polish-id", suggestions=["语境有所变化"])
+        assert not server.send({**result, "epoch": "old"})
+        assert server.send(result)
+        assert receive(stream) == result
+    finally:
+        stream.close()
+        sock.close()
+
+
 @pytest.mark.parametrize('selection', [[1, 0], [-1, -1]])
 def test_context_key_is_armed_before_event_and_waits_for_new_client(bridge, selection):
     server, messages = bridge

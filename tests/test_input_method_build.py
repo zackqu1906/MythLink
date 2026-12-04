@@ -63,6 +63,10 @@ if [[ "$*" == "swiftc --version" || "$*" == "--show-sdk-version" ]]; then
   print "fixture-toolchain"
   exit 0
 fi
+if [[ "$1" == "lipo" && "$3" == "-thin" && "$4" == "$(uname -m)" && "$5" == "-output" ]]; then
+  cp "$2" "$6"
+  exit $?
+fi
 while [[ $# -gt 0 ]]; do
   if [[ "$1" == "-o" ]]; then
     if [[ "${FAIL_BUILD:-}" == "compile" || ( "${FAIL_BUILD:-}" == "helper" && "$2" == */InputMethodAdmin ) ]]; then exit 7; fi
@@ -179,6 +183,7 @@ def test_rime_profile_and_dependencies_change_build_number(build_repo, monkeypat
     builder.build(build_repo)
     assert payload_info(build_repo)['CFBundleVersion'] == '3'
     assert payload_info(build_repo)['MythlinkRimeKeyboardSettings'] is True
+    assert (build_repo / '.build/input-method/ProxiMicInput.app/Contents/Frameworks/librime.1.dylib').is_file()
     builder.build(build_repo)
     assert payload_info(build_repo)['CFBundleVersion'] == '3'
 

@@ -21,7 +21,7 @@ from .component_fingerprint import SOURCE_FINGERPRINT_KEY, source_fingerprint
 from .install_diagnostics import activation_issue, command_event, diagnostic_detail, environment, source_snapshot
 
 BUNDLE_ID = "com.proximic.inputmethod.ProxiMicVoice"
-ACTIVATION_GUIDANCE = ("在“系统设置 → 键盘 → 文字输入 → 编辑”中点“＋”，在“简体中文”下添加“Mythlink 语音”。"
+ACTIVATION_GUIDANCE = ("在“系统设置 → 键盘 → 文字输入 → 编辑”中点“＋”，在“简体中文”下添加“MythLink输入法”。"
                        "如果列表中没有它，请保存工作，注销并重新登录 Mac 后再添加。")
 # The helper uses exit 2 only when the registered mode is not yet available.
 ENABLE_PENDING = 2
@@ -460,7 +460,7 @@ class InputMethodInstaller:
                     self._stage = "IME-ENABLE"
                     state = self._enable_registered_mode()
                     if state.get("activation_pending") and (backup.exists() or product_bundle(self.system_destination)):
-                        raise InstallFailure(state["code"], "系统尚未确认新版 Mythlink 语音模式可切换。"
+                        raise InstallFailure(state["code"], "系统尚未确认新版 MythLink输入法可切换。"
                                              + state["reason"] + "。")
                 except BaseException as exc:
                     self._rollback(installed, backup, exc)
@@ -473,7 +473,7 @@ class InputMethodInstaller:
                 if restored.get("input_source_restore_error"):
                     self.diagnostic["restore_error"] = diagnostic_detail(restored["input_source_restore_error"])
                     raise InstallFailure(getattr(exc, "code", failed_stage),
-                                         f"{exc}；未能恢复输入法选择 [IME-RESTORE]，请从菜单栏选择 Mythlink。") from exc
+                                         f"{exc}；未能恢复输入法选择 [IME-RESTORE]，请从菜单栏选择 MythLink输入法。") from exc
                 raise
             # A restoration failure must not roll back a successfully installed bundle.
             self._stage = "IME-RESTORE"
@@ -510,11 +510,11 @@ def main(argv: list[str] | None = None) -> int:
             if result.get("activation_pending"):
                 print(f"组件已安装，等待系统启用。[{result['code']}] {result['reason']}。{ACTIVATION_GUIDANCE}")
             elif result.get("input_source_restore_error"):
-                print("已安装并启用；未能自动恢复输入法，请从菜单栏选择 Mythlink。")
+                print("已安装并启用。未能自动恢复输入法，请从菜单栏选择 MythLink输入法。")
             elif result.get("input_source_restored"):
                 print("已安装并启用，已恢复 Mythlink 输入法。")
             else:
-                print("已安装并启用语音输入法。请点入文本框后触发开始语音手势，或从菜单栏选择 Mythlink。")
+                print("已安装并启用 MythLink输入法。请点入文本框后触发开始语音手势，或从菜单栏选择 MythLink输入法。")
         return 0
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         print(str(exc), file=sys.stderr)

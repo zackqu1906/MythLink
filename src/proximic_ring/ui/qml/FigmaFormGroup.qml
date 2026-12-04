@@ -25,9 +25,11 @@ Control {
         spacing: 16
         ColumnLayout {
             Layout.fillWidth: true
+            visible: group.title.length > 0 || group.description.length > 0
             spacing: 6
             RowLayout {
                 Layout.fillWidth: true
+                visible: group.title.length > 0
                 spacing: 8
                 UiIcon {
                     visible: false

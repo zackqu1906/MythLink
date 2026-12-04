@@ -357,7 +357,7 @@ class AppGestureController(QObject):
     @Property(str, notify=changed)
     def inputSourceHint(self):
         return (GESTURE_LABELS[self._source_gesture] + " 切入 Mythlink"
-                if self._source_gesture else "开始输入时自动切换到 Mythlink" if sys.platform == "win32" else "从菜单栏选择 Mythlink")
+                if self._source_gesture else "开始输入时自动切换到 Mythlink" if sys.platform == "win32" else "从菜单栏选择 MythLink输入法")
 
     @Property("QVariantList", notify=changed)
     def inputSourceOptions(self):

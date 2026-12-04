@@ -5,13 +5,11 @@ import QtQuick.Layouts
 ColumnLayout {
     id: pane
     required property var controller
-    required property var settingsDialog
-    property string expandedSection: ""
+    property string expandedSection: "general"
     signal resetScrollRequested()
     onExpandedSectionChanged: resetScrollRequested()
-    readonly property real permissionsPosition: overview.y + overview.permissionsPosition
     signal detailRequested(int page)
-    signal advancedSettingsRequested()
+    signal advancedSettingsRequested(int page)
     signal gpuSetupRequested()
     signal logRequested()
     signal voiceHistoryRequested()
@@ -19,28 +17,22 @@ ColumnLayout {
     readonly property real advancedSpeechPosition: advancedServices.y + advancedServices.speechServicesPosition
     readonly property real advancedTextPosition: advancedServices.y + advancedServices.textServicesPosition
     spacing: 18
-    FigmaTheme { id: theme }
-    FigmaAction {
-        objectName: "settingsOverviewBackButton"
-        visible: pane.expandedSection.length > 0
-        text: "返回所有设置"; navigation: true
-        onClicked: {
-            pane.settingsDialog.saveCurrentEditor()
-            pane.expandedSection = ""
-        }
+
+    function stage1Sensitivity(threshold) {
+        const safe = Math.max(0.001, Math.min(0.05, Number(threshold)))
+        return 1 + 9 * Math.log(0.05 / safe) / Math.log(50)
     }
+
+    function thresholdForSensitivity(sensitivity) {
+        return 0.05 * Math.pow(0.02, (Number(sensitivity) - 1) / 9)
+    }
+
+    FigmaTheme { id: theme }
     PreferencesOverview {
-        id: overview
-        visible: pane.expandedSection.length === 0
+        visible: pane.expandedSection === "records" || pane.expandedSection === "permissions"
         Layout.fillWidth: true
         controller: pane.controller
-        onAudioRequested: pane.expandedSection = "audio"
-        onGesturesRequested: pane.detailRequested(12)
-        onGeneralRequested: pane.expandedSection = "general"
-        onFirmwareRequested: pane.expandedSection = "firmware"
-        onAgentRequested: pane.expandedSection = "agent"
-        onBrowserRequested: pane.expandedSection = "browser"
-        onAdvancedRequested: pane.advancedSettingsRequested()
+        section: pane.expandedSection
         onLogRequested: pane.logRequested()
         onVoiceHistoryRequested: pane.voiceHistoryRequested()
     }
@@ -49,6 +41,55 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: pane.expandedSection === "firmware"
         updater: pane.controller.firmwareUpdate
+    }
+
+    KeyboardInputSettings {
+        Layout.fillWidth: true
+        visible: pane.expandedSection === "keyboard"
+        settings: pane.controller.inlineInput.keyboardPreferences
+        showHeading: false
+        onVocabularyRequested: pane.detailRequested(11)
+    }
+
+    ColumnLayout {
+        id: keyboardAi
+        objectName: "keyboardAiSettings"
+        Layout.fillWidth: true
+        visible: pane.expandedSection === "keyboardAi"
+        readonly property var settings: pane.controller.inlineInput.keyboardPreferences
+        spacing: 20
+        onVisibleChanged: if (visible) settings.refresh()
+
+        FigmaFormRow {
+            preferenceStyle: true
+            title: "润色建议"
+            description: "输入停顿时，将光标附近的文字交给所选模型。选中建议后替换。"
+            PreferenceSwitch {
+                objectName: "keyboardPolishSwitch"
+                Layout.alignment: Qt.AlignRight
+                Accessible.name: "键盘润色建议"
+                checked: keyboardAi.settings.values.polishEnabled
+                onClicked: keyboardAi.settings.setValue("polishEnabled", checked)
+            }
+        }
+        FigmaFormRow {
+            preferenceStyle: true
+            title: "文本处理服务"
+            description: pane.controller.activeTextModel || "尚未选择文本模型"
+            FigmaAction {
+                objectName: "keyboardAiTextServiceButton"
+                Layout.alignment: Qt.AlignRight
+                text: "配置模型"
+                navigation: true
+                onClicked: pane.advancedSettingsRequested(5)
+            }
+        }
+        UiNotice {
+            Layout.fillWidth: true
+            visible: text.length > 0
+            text: keyboardAi.settings.error
+            warning: true
+        }
     }
 
     FigmaFormGroup {
@@ -135,8 +176,8 @@ ColumnLayout {
                 Layout.fillWidth: true
                 enabled: pane.controller.speechControlMode === "proximity"
                 from: 1; to: 10; stepSize: 1
-                value: pane.settingsDialog.stage1Sensitivity(pane.controller.stage1Threshold)
-                onMoved: pane.controller.stage1Threshold = pane.settingsDialog.thresholdForSensitivity(value)
+                value: pane.stage1Sensitivity(pane.controller.stage1Threshold)
+                onMoved: pane.controller.stage1Threshold = pane.thresholdForSensitivity(value)
             }
             Label {
                 Layout.alignment: Qt.AlignRight
@@ -312,24 +353,24 @@ ColumnLayout {
                 objectName: "pushToTalkSwitch"
                 Layout.alignment: Qt.AlignRight
                 Accessible.name: "启用右 Alt 按住说话"
-                enabled: !pane.settingsDialog.deviceSettingsLocked && pane.controller.speechControlMode !== "gesture"
+                enabled: !pane.controller.connected && !pane.controller.busy
+                    && pane.controller.speechControlMode !== "gesture"
                 checked: pane.controller.pushToTalkEnabled
                 onClicked: pane.controller.pushToTalkEnabled = checked
             }
         }
     }
 
-    FigmaFormGroup {
-        flat: true
+    ColumnLayout {
         objectName: "settingsAgentGroup"
+        Layout.fillWidth: true
         visible: pane.expandedSection === "agent"
-        title: "Agent"; symbol: "operation"
-        description: "连接 Codex，设置任务与推荐偏好。"
         AgentSetupRows { agent: pane.controller.agent }
     }
 
     BrowserExtensionSettings {
         visible: pane.expandedSection === "browser" && Qt.platform.os === "osx"
+        title: ""
         bridge: pane.controller.browserExtensions
         onSetupRequested: function(browser) { pane.browserSetupRequested(browser) }
     }
@@ -342,59 +383,37 @@ ColumnLayout {
         onGpuSetupRequested: pane.gpuSetupRequested()
     }
 
-    FigmaFormGroup {
-        flat: true
-        objectName: "settingsAppearanceGroup"
-        visible: pane.expandedSection === "general"
-        title: "界面显示"; symbol: "settings"
-        FigmaFormRow {
-            preferenceStyle: true
-            title: "手势触发提示"
-            description: "识别到手势时，在屏幕右下角显示提示，支持触摸板左键单击、双击、右键单击和双指纵向滚动。每条显示 1 秒，连续滚动每秒最多提示一次。"
-            PreferenceSwitch {
-                objectName: "gestureTriggerHintsSwitch"
-                Layout.alignment: Qt.AlignRight
-                Accessible.name: "手势触发提示"
-                checked: pane.controller.gestureTrigger.enabled
-                onClicked: pane.controller.gestureTrigger.enabled = checked
-            }
-        }
-        FigmaFormRow {
-            preferenceStyle: true
-            visible: pane.controller.inlineInput.enabled
-            title: "输入法浮窗大小"
-            description: "默认使用小浮窗，调整后立即生效。"
-            Slider {
-                objectName: "voiceHudScaleSlider"
-                Layout.fillWidth: true
-                Accessible.name: "输入法浮窗大小"
-                from: 80; to: 140; stepSize: 10
-                value: pane.controller.voiceHudScale
-                onMoved: pane.controller.voiceHudScale = Math.round(value)
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                Label {
-                    objectName: "voiceHudScaleLabel"
-                    Layout.fillWidth: true
-                    text: pane.controller.voiceHudScale + "%" + (pane.controller.voiceHudScale === 80 ? "（默认）" : "")
-                    color: theme.muted; font.pixelSize: 12
-                }
-                FigmaAction {
-                    objectName: "resetVoiceHudScaleButton"
-                    text: "恢复默认"; quiet: true
-                    enabled: pane.controller.voiceHudScale !== 80
-                    onClicked: pane.controller.voiceHudScale = 80
-                }
-            }
-        }
-    }
-
-    FigmaFormGroup {
-        flat: true
+    ColumnLayout {
         objectName: "settingsGeneralGroup"
+        Layout.fillWidth: true
         visible: pane.expandedSection === "general"
-        title: "通用"
+        spacing: 20
+        FigmaFormRow {
+            preferenceStyle: true
+            title: "开机启动"
+            description: pane.controller.startup.error
+            PreferenceSwitch {
+                objectName: "launchAtLoginSwitch"
+                Layout.alignment: Qt.AlignRight
+                checked: pane.controller.startup.enabled
+                enabled: pane.controller.startup.supported
+                Accessible.name: "开机启动"
+                onClicked: pane.controller.startup.setEnabled(checked)
+            }
+        }
+        FigmaFormRow {
+            preferenceStyle: true
+            title: "界面语言"
+            FigmaSelect {
+                objectName: "interfaceLanguageSelect"
+                Layout.fillWidth: true
+                model: ["简体中文"]
+                font.pixelSize: 16
+                font.weight: Font.Medium
+                leftPadding: 16
+                Accessible.name: "界面语言"
+            }
+        }
         FigmaFormRow {
             preferenceStyle: true
             objectName: "screenshotDirectoryRow"
@@ -448,15 +467,52 @@ ColumnLayout {
                 onClicked: pane.detailRequested(9)
             }
         }
+    }
+
+    FigmaFormGroup {
+        flat: true
+        objectName: "settingsAppearanceGroup"
+        visible: pane.expandedSection === "general"
+        title: "界面显示"; symbol: "settings"
         FigmaFormRow {
             preferenceStyle: true
-            title: "高级设置"
-            description: "识别服务、文本模型与性能"
-            FigmaAction {
-                objectName: "generalAdvancedSettingsButton"
+            title: "手势触发提示"
+            description: "识别到手势时，在屏幕右下角显示提示，支持触摸板左键单击、双击、右键单击和双指纵向滚动。每条显示 1 秒，连续滚动每秒最多提示一次。"
+            PreferenceSwitch {
+                objectName: "gestureTriggerHintsSwitch"
                 Layout.alignment: Qt.AlignRight
-                text: "高级设置"
-                onClicked: pane.advancedSettingsRequested()
+                Accessible.name: "手势触发提示"
+                checked: pane.controller.gestureTrigger.enabled
+                onClicked: pane.controller.gestureTrigger.enabled = checked
+            }
+        }
+        FigmaFormRow {
+            preferenceStyle: true
+            visible: pane.controller.inlineInput.enabled
+            title: "输入法浮窗大小"
+            description: "默认使用小浮窗，调整后立即生效。"
+            Slider {
+                objectName: "voiceHudScaleSlider"
+                Layout.fillWidth: true
+                Accessible.name: "输入法浮窗大小"
+                from: 80; to: 140; stepSize: 10
+                value: pane.controller.voiceHudScale
+                onMoved: pane.controller.voiceHudScale = Math.round(value)
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Label {
+                    objectName: "voiceHudScaleLabel"
+                    Layout.fillWidth: true
+                    text: pane.controller.voiceHudScale + "%" + (pane.controller.voiceHudScale === 80 ? "（默认）" : "")
+                    color: theme.muted; font.pixelSize: 12
+                }
+                FigmaAction {
+                    objectName: "resetVoiceHudScaleButton"
+                    text: "恢复默认"; quiet: true
+                    enabled: pane.controller.voiceHudScale !== 80
+                    onClicked: pane.controller.voiceHudScale = 80
+                }
             }
         }
     }

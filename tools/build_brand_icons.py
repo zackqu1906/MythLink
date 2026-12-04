@@ -7,6 +7,7 @@ import re
 import struct
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import xml.etree.ElementTree as ET
 
 from PySide6.QtCore import Qt
@@ -61,7 +62,8 @@ def main():
     sizes = (16, 24, 32, 48, 64, 128, 256)
     write_ico(exports / "mythlink.ico", {size: images[size] for size in sizes})
     write_ime_icon(root)
-    write_macos_input_template(root)
+    if sys.platform == "darwin":
+        write_macos_input_icons(root)
     print("Exported Mythlink symbol and app icons from the original sidebar artwork.")
 
 
@@ -88,25 +90,39 @@ def write_ime_icon(root):
     write_ico(root / "native/ProxiMicInputWindows/MythlinkIme.ico", images)
 
 
-def write_macos_input_template(root):
-    from PySide6.QtCore import QByteArray, QMarginsF, QRectF, QSizeF
-    from PySide6.QtGui import QPageLayout, QPageSize, QPdfWriter
+def write_macos_input_icons(root):
+    from PySide6.QtCore import QByteArray, QRectF
 
     svg = ET.parse(root / "src/proximic_ring/ui/assets/mythlink-mark.svg").getroot()
     path = svg.find("{http://www.w3.org/2000/svg}path").attrib["d"]
     mark = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{svg.attrib["viewBox"]}">'
-            f'<path fill="black" d="{path}"/></svg>')
+            f'<path id="mark" fill="black" d="{path}"/></svg>')
     renderer = QSvgRenderer(QByteArray(mark.encode()))
     assert renderer.isValid()
-    destination = root / "native/ProxiMicInput/Resources/MythlinkInputTemplate.pdf"
-    pdf = QPdfWriter(str(destination))
-    pdf.setTitle("MythLink")
-    pdf.setResolution(72)
-    pdf.setPageSize(QPageSize(QSizeF(22, 18), QPageSize.Unit.Point, "", QPageSize.SizeMatchPolicy.ExactMatch))
-    pdf.setPageMargins(QMarginsF(), QPageLayout.Unit.Point)
-    painter = QPainter(pdf)
-    renderer.render(painter, QRectF(2, 0, 18, 18))
-    painter.end()
+    renderer.setViewBox(renderer.boundsOnElement("mark"))
+    renderer.setAspectRatioMode(Qt.KeepAspectRatio)
+
+    def render(width, height, scale=1):
+        image = QImage(width, height, QImage.Format_ARGB32_Premultiplied)
+        image.fill(Qt.transparent)
+        resolution = round(72 * scale / 0.0254)
+        image.setDotsPerMeterX(resolution)
+        image.setDotsPerMeterY(resolution)
+        painter = QPainter(image)
+        renderer.render(painter, QRectF(0, height / 16, width, height * 7 / 8))
+        painter.end()
+        return image
+
+    resources = root / "native/ProxiMicInput/Resources"
+    with TemporaryDirectory() as temporary:
+        normal = Path(temporary) / "input-menu.tiff"
+        retina = Path(temporary) / "input-menu@2x.tiff"
+        assert render(22, 16).save(str(normal))
+        assert render(44, 32, scale=2).save(str(retina))
+        # The system input menu uses TIFF point and Retina representations.
+        subprocess.run(["tiffutil", "-cathidpicheck", str(normal), str(retina), "-out",
+                        str(resources / "MythLinkInputMenuTemplate.tiff")], check=True)
+    assert render(32, 32).save(str(resources / "MythLinkInputSource.icns"))
 
 
 def write_ico(destination, images):

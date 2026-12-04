@@ -45,6 +45,13 @@ def test_real_application_and_model_failures_are_preserved(tmp_path, error):
     assert store._interaction_path(identity).read_bytes() == before
 
 
+@pytest.mark.parametrize('error', ['请手动选中 Mythlink 语音输入法并进入文本框',
+                                  '请手动选中 MythLink输入法并进入文本框'])
+def test_recover_unrelated_activation_for_old_and_new_input_source_names(tmp_path, error):
+    store, _ = legacy_record(tmp_path, error=error)
+    assert ModificationDatasetCollector(tmp_path, 'test').load_entries()[0]['outcome'] == 'applied'
+
+
 def test_a_new_edit_after_success_does_not_inherit_that_success(tmp_path):
     store, identity = legacy_record(tmp_path)
     events = store._read_jsonl(store._interaction_dir(identity)/'events.jsonl')

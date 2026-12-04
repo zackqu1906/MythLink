@@ -67,6 +67,9 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationDisplayName("Mythlink")
     app.setOrganizationName("Mythlink")
 
+    from .voice.keyboard_input_settings import KeyboardSettingsLink
+    keyboard_settings_link = KeyboardSettingsLink(app) if sys.platform == "darwin" else None
+
     from ..platforms.macos.mac_app_activation import configure_app_activation
     configure_app_activation(background=startup_probe)
 
@@ -83,6 +86,7 @@ def main(argv: list[str] | None = None) -> int:
     app.aboutToQuit.connect(shutdown_background_tasks)
     controller = AppController()
     if not startup_probe:
+        controller.inlineInput.keyboardPreferences.share_hotword_path(controller.hotwords.store.path)
         controller.browserExtensions.start()
     app.aboutToQuit.connect(controller.browserExtensions.close)
     app.aboutToQuit.connect(controller.voicePractice.cancel)
@@ -124,6 +128,11 @@ def main(argv: list[str] | None = None) -> int:
     agent_overlay = AgentOverlay(controller.agent, controller, app)
     from .shared.main_window_activation import MainWindowActivation
     main_activation = MainWindowActivation(window, agent_overlay, app)
+    if keyboard_settings_link is not None:
+        def show_keyboard_settings():
+            main_activation.show()
+            window.showKeyboardSettings()
+        keyboard_settings_link.set_handler(show_keyboard_settings)
     controller.ringGestures.mainWindowRequested.connect(main_activation.show)
     from .shared.notifications import install_gesture_notice, install_ring_disconnect_notice
 

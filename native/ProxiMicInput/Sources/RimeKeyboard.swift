@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 
 enum RimeKeyboardMode: String, CaseIterable {
     case pinyin, wubi, doublePinyin, english
@@ -43,6 +44,14 @@ enum RimeKeyboardMode: String, CaseIterable {
 }
 
 enum RimeKeyboardEvent {
+    enum CandidateAction: Equatable {
+        case page(Int32)
+        case select(Int)
+    }
+
+    static let shortcutModifiers: NSEvent.ModifierFlags = [.command, .control, .option, .shift, .function]
+    static let implicitPagingKeys = Set("-=,.".utf8.map(Int32.init))
+
     private static let special: [UInt16: Int32] = [
         36: 0xff0d, 76: 0xff8d, 48: 0xff09, 51: 0xff08, 53: 0xff1b,
         115: 0xff50, 116: 0xff55, 117: 0xffff, 119: 0xff57, 121: 0xff56,
@@ -50,8 +59,29 @@ enum RimeKeyboardEvent {
     ]
 
     static func togglesEnglish(_ event: NSEvent) -> Bool {
-        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        return event.keyCode == 49 && modifiers == [.control, .shift]
+        event.keyCode == UInt16(kVK_Space)
+            && event.modifierFlags.intersection(shortcutModifiers) == [.control, .shift]
+    }
+
+    static func candidateAction(_ event: NSEvent) -> CandidateAction? {
+        let modifiers = event.modifierFlags.intersection(shortcutModifiers)
+        if modifiers == .shift, (event.keyCode == UInt16(kVK_ANSI_Equal) || event.characters == "+"),
+           RimeKeyboardPreferences.pageMinusPlus {
+            return .page(0xff56)
+        }
+        guard modifiers.isEmpty else { return nil }
+        if event.characters == "+", RimeKeyboardPreferences.pageMinusPlus { return .page(0xff56) }
+        switch Int(event.keyCode) {
+        case kVK_ANSI_Minus, kVK_ANSI_KeypadMinus: return RimeKeyboardPreferences.pageMinusPlus ? .page(0xff55) : nil
+        case kVK_ANSI_Equal, kVK_ANSI_KeypadPlus: return RimeKeyboardPreferences.pageMinusPlus ? .page(0xff56) : nil
+        case kVK_ANSI_LeftBracket: return RimeKeyboardPreferences.pageBrackets ? .page(0xff55) : nil
+        case kVK_ANSI_RightBracket: return RimeKeyboardPreferences.pageBrackets ? .page(0xff56) : nil
+        case kVK_ANSI_Semicolon: return RimeKeyboardPreferences.selectSecondThird ? .select(1) : nil
+        case kVK_ANSI_Quote: return RimeKeyboardPreferences.selectSecondThird ? .select(2) : nil
+        case kVK_ANSI_Comma: return RimeKeyboardPreferences.selectFourthFifth ? .select(3) : nil
+        case kVK_ANSI_Period: return RimeKeyboardPreferences.selectFourthFifth ? .select(4) : nil
+        default: return nil
+        }
     }
 
     static func key(_ event: NSEvent) -> (code: Int32, modifiers: Int32)? {
@@ -62,6 +92,26 @@ enum RimeKeyboardEvent {
               characters.count == 1, let scalar = characters.first,
               (32...126).contains(scalar.value) else { return nil }
         return (Int32(scalar.value), shift)
+    }
+}
+
+struct RimeShiftTap {
+    private var shiftWasDown = false
+    private var pressed: (keyCode: UInt16, time: TimeInterval)?
+
+    mutating func observe(_ event: NSEvent, enabled: Bool) -> Bool {
+        let modifiers = event.modifierFlags.intersection(RimeKeyboardEvent.shortcutModifiers)
+        let shiftDown = modifiers.contains(.shift)
+        defer { shiftWasDown = shiftDown }
+        let previousPress = pressed
+        pressed = nil
+        guard enabled, event.type == .flagsChanged,
+              [UInt16(kVK_Shift), UInt16(kVK_RightShift)].contains(event.keyCode) else { return false }
+        if shiftDown, !shiftWasDown, modifiers == .shift {
+            pressed = (event.keyCode, event.timestamp)
+        }
+        guard modifiers.isEmpty, let previousPress, previousPress.keyCode == event.keyCode else { return false }
+        return event.timestamp - previousPress.time <= 0.5
     }
 }
 
@@ -91,15 +141,17 @@ final class RimeCandidatePanel: NSObject {
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
     }
 
-    func update(_ composition: RimeComposition, caret: NSRect?, clientLevel: Int32) {
+    func update(_ composition: RimeComposition, caret: NSRect?, clientLevel: Int32, forceVertical: Bool = false) {
         guard !composition.candidates.isEmpty, let caret, let screen = NSScreen.screens.first(where: {
             $0.frame.intersects(caret) || $0.frame.contains(caret.origin)
         }) else { hide(); return }
 
-        let horizontal = RimeKeyboardPreferences.layout == .horizontal
+        let horizontal = !forceVertical && RimeKeyboardPreferences.layout == .horizontal
         let fontSize = RimeKeyboardPreferences.fontSize
         let candidateFont = NSFont.systemFont(ofSize: fontSize, weight: .medium)
         let keyFont = NSFont.monospacedDigitSystemFont(ofSize: max(10, fontSize - 4), weight: .medium)
+        let codeFont = composition.candidateCodes.isEmpty ? nil
+            : NSFont.monospacedSystemFont(ofSize: max(10, fontSize - 3), weight: .regular)
         let rows = NSStackView()
         rows.orientation = horizontal ? .horizontal : .vertical
         rows.alignment = horizontal ? .centerY : .leading
@@ -120,6 +172,11 @@ final class RimeCandidatePanel: NSObject {
                 .font: candidateFont, .foregroundColor: highlighted ? NSColor.white : NSColor.labelColor
             ]
             title.append(NSAttributedString(string: candidate, attributes: candidateAttributes))
+            if let codeFont, composition.candidateCodes.indices.contains(index), !composition.candidateCodes[index].isEmpty {
+                title.append(NSAttributedString(string: "  " + composition.candidateCodes[index], attributes: [
+                    .font: codeFont, .foregroundColor: highlighted ? NSColor.white.withAlphaComponent(0.88) : NSColor.secondaryLabelColor
+                ]))
+            }
             let button = NSButton()
             button.cell = RimeCandidateCell(textCell: "")
             button.target = self
@@ -175,6 +232,8 @@ final class RimeCandidatePanel: NSObject {
     }
 
     func hide() { window.orderOut(nil) }
+
+    var isVisible: Bool { window.isVisible }
 
     @objc private func selectCandidate(_ sender: NSButton) {
         if sender.window === window { choose?(sender.tag) }
