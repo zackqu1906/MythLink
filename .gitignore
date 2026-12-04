@@ -122,6 +122,7 @@ tools/data/*
 !tools/data/asr_recovery_prompt_v2.txt
 !tools/data/asr_recovery_fragment_joint_v1.txt
 !tools/data/asr_recovery_fragment_joint_v2.txt
+!tools/data/asr_recovery_fragment_joint_v3.txt
 !tools/data/asr_recovery_fragment_candidates.txt
 !tools/data/asr_recovery_fragment_candidates_v2.txt
 !tools/data/asr_fragment_candidate_rubric.txt

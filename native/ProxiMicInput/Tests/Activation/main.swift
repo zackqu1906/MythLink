@@ -209,6 +209,72 @@ do {
     print("PASS native passive caret preview, mutually exclusive gesture, verified acceptance and undo")
 }
 
+for systemUndo in [false, true] {
+    let controller = ProxiMicInputController(), editor = LocalClient()
+    let service = IMEService.shared
+    let savedFront = service.inputContextForeground
+    defer { service.inputContextForeground = savedFront }
+    service.inputContextForeground = { ("test.activation", ProcessInfo.processInfo.processIdentifier) }
+    controller.makeSelectionDriver = { _, _, _ in LocalPrefixSelection(editor) }
+    controller.activateServer(editor); drainActivation()
+    let id = currentClientID(controller)
+    func dictate(_ utterance: String, _ text: String) {
+        controller.receive(["type": "begin", "client_id": id, "utterance_id": utterance, "seq": 1,
+                            "system_undo_trial": systemUndo, "host_posts_undo": systemUndo])
+        controller.receive(["type": "update", "client_id": id, "utterance_id": utterance, "seq": 2,
+                            "text": text, "final": true])
+    }
+    dictate("older", "前文。")
+    dictate("source", "上一句")
+    dictate("empty", "")
+    dictate("empty-again", "")
+    check(currentSession(controller)?.raw == "", "empty ASR final adopted historical text")
+    controller.receive(["type": "polish", "client_id": id, "utterance_id": "empty-again", "seq": 3])
+    let restored = currentSession(controller)!
+    check(restored.phase == .polishing && restored.raw == "上一句", "empty dictation lost the previous polish target")
+    check(restored.systemUndoTrial == systemUndo, "history polish changed undo mode")
+    controller.receive(["type": "polish_result", "client_id": id, "utterance_id": "source", "seq": 99,
+                        "revision": restored.revision, "text": "迟到"])
+    check(editor.text == "前文。上一句", "accepted a retired sentence result")
+    controller.receive(["type": "polish_result", "client_id": id, "utterance_id": "empty-again", "seq": 4,
+                        "revision": restored.revision, "text": "上一句。"])
+    for _ in 0..<12 where restored.awaitingReadback { drainActivation() }
+    check(editor.text == "前文。上一句。" && restored.polished,
+          "previous sentence polish failed: \(restored.phase), \(restored.readbackStage), \(restored.error)")
+    controller.deactivateServer(editor)
+}
+
+for change in ["same-length edit", "moved caret", "new client", "cancelled", "sent"] {
+    let controller = ProxiMicInputController(), editor = LocalClient()
+    controller.activateServer(editor); drainActivation()
+    firstSentence(controller, editor)
+    func send(_ type: String, _ seq: Int, _ fields: [String: Any] = [:]) {
+        controller.receive(fields.merging(["type": type, "seq": seq, "utterance_id": "empty",
+                                           "client_id": currentClientID(controller)]) { _, value in value })
+    }
+    if change == "sent" {
+        controller.receive(["type": "end_input", "outcome": "sent", "client_id": currentClientID(controller),
+                            "utterance_id": "first", "seq": 4])
+    }
+    let target: LocalClient
+    if change == "new client" {
+        controller.deactivateServer(editor)
+        target = LocalClient()
+        target.text = editor.text; target.selection = editor.selection
+        controller.activateServer(target); drainActivation()
+    } else { target = editor }
+    send("begin", 1)
+    if change == "cancelled" { send("cancel", 2) }
+    else { send("update", 2, ["text": "", "final": true]) }
+    if change == "same-length edit" { target.text = "别人写的" }
+    if change == "moved caret" { target.selection = NSRange(location: 0, length: 0) }
+    let writes = target.writes
+    send("polish", 3)
+    check(currentSession(controller)?.phase != .polishing && target.writes == writes,
+          "previous sentence survived \(change)")
+    controller.deactivateServer(target)
+}
+
 // A key can create a controller before its deferred preparation runs. Our
 // authenticated wake event must be consumed even in that interval, without
 // inserting a character, moving selection, or requiring a document range.
@@ -429,6 +495,11 @@ for scenario in ["same", "client", "text", "caret", "mark", "wrong_token", "togg
     check(history.count == (["same", "toggle"].contains(scenario) ? 1 : 0) && historyService.suspendedInput == nil,
           "wrong history or replayable token after BEGIN: \(scenario)")
     check(target.writes == writes, "history transfer wrote old text: \(scenario)")
+    if scenario != "newer_begin" {
+        next.receive(["type": "update", "client_id": id, "utterance_id": "second", "seq": 2, "text": "", "final": true])
+        check(currentSession(next)?.canPolishPrevious == ["same", "toggle"].contains(scenario),
+              "empty dictation restored polish across an unverified source switch: \(scenario)")
+    }
     next.deactivateServer(target)
     print("PASS cross-sentence input-source history: \(scenario)")
 }

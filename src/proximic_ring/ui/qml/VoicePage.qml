@@ -279,7 +279,7 @@ UiScrollView {
                         }
                         FilterField {
                             title: "应用"
-                            VoiceHistorySelect {
+                            VoiceHistoryApplicationSelect {
                                 objectName: "voiceHistoryApplicationFilter"
                                 Layout.fillWidth: true; Layout.minimumWidth: 0
                                 Accessible.name: "应用"

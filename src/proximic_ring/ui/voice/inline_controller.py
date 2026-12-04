@@ -38,7 +38,7 @@ class InlineInputController(QObject):
     editIntentConfirmed = Signal(int)
     editRequested = Signal(object, str, str, object)
     dictationPreviewEvent = Signal(object)
-    polishRequested = Signal(object, str, object)
+    polishRequested = Signal(object, str, object, int)
     audioEndRequested = Signal()
     interrupted = Signal()
     settled = Signal(str, str)
@@ -1538,12 +1538,12 @@ class InlineInputController(QObject):
     def canPolish(self):
         return bool(not self.automatic_polish and not self.session_automatic and self.ready and self._utterance_id and self._view.get("phase") == "dictated"
                     and (not self._windows or self._view.get("can_polish", False))
-                    and self._view.get("raw") and not self._view.get("polished")
+                    and (self._view.get("raw") or self._view.get("can_polish_previous")) and not self._view.get("polished")
                     and not self._view.get("awaiting_readback") and not self._action_pending)
 
     @Slot(result=bool)
     def polish(self, *, restore_raw_on_undo=True):
-        if self.canPolish:
+        if self.canPolish and (restore_raw_on_undo or self._view.get("raw")):
             self._mark_action_pending("polish")
             self._send("polish", restore_raw_on_undo=bool(restore_raw_on_undo))
             return True
@@ -1994,7 +1994,9 @@ class InlineInputController(QObject):
             if (key not in self._requested and self._view.get("phase") == "polishing"
                     and key[-1] == self._view.get("revision")):
                 self._requested.add(key)
-                self.polishRequested.emit(key, str(message.get("text", "")), self.target_reference())
+                source = message.get("source_utterance_id", utterance_id)
+                session_id = self._session_id if source == utterance_id else self._utterance_sessions.get(source, 0)
+                self.polishRequested.emit(key, str(message.get("text", "")), self.target_reference(), session_id)
         elif kind == "edit_requested":
             revision = message.get("revision", 0)
             key = (self._epoch, client_id, utterance_id, revision)

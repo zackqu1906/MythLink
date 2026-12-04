@@ -1407,10 +1407,10 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
             self._hotwords.prepare(key, instruction, original, request.settings)
         self._set_interaction_state("processing")
 
-    def _submit_inline_polish(self, key, text, target) -> None:
+    def _submit_inline_polish(self, key, text, target, source_session_id=None) -> None:
         self._suspend_recognition_for_interaction()
         self._submit_text_processing(
-            text, self._latest_asr_session_id, TEXT_MODE_POLISH,
+            text, self._latest_asr_session_id if source_session_id is None else source_session_id, TEXT_MODE_POLISH,
             target=target, update_interaction=False,
         )
         self._inline_requests[self._text_request_id] = key

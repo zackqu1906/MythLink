@@ -2025,6 +2025,19 @@ test("Committed dictation rebases cached composition coordinates and remains und
     }
 }
 
+test("Polish verifies a sentence when the marked range overlaps the committed range by one offset") {
+    let proxy = StrictIMKClient("\n", selection: NSRange(location: 0, length: 0))
+    proxy.bundle = "com.openai.codex"
+    proxy.compositionCoordinateOffset = 1
+    let session = try CompositionSession(client: NativeInputClient(proxy), utteranceID: "overlap", sequence: 1)
+    proxy.selectionReadOverride = { proxy.view.selectedRange() }
+    session.update("这句话", final: false)
+    session.update("这句话。", final: true)
+    session.polish(restoringRawOnUndo: true)
+    check(session.phase == .polishing && session.committedRange == NSRange(location: 0, length: 4),
+          "matching text at the stable caret could not be polished")
+}
+
 test("Commit settles without granting undo when local coordinates are unconfirmed") {
     for readFailure in ["unavailable", "wrong-text"] {
         let proxy = StrictIMKClient("")

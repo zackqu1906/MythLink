@@ -148,8 +148,9 @@ class VoiceHistoryFilter(QSortFilterProxyModel):
         if self._application != 'all':
             names.add('' if self._application == '__unknown__' else self._application)
         options = [{'value': 'all', 'label': '全部应用'}]
-        options += [{'value': name or '__unknown__', 'label': application_presentation(name)['name']}
-                    for name in sorted(names, key=str.casefold)]
+        for name in sorted(names, key=str.casefold):
+            app = application_presentation(name)
+            options.append(dict(value=name or '__unknown__', label=app['name'], bundle=app['bundle'], path=app['path']))
         if options != self._applications:
             self._applications = options
             self.applicationsChanged.emit()

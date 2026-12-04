@@ -166,7 +166,7 @@ def test_ark_request_uses_exact_single_answer_prompt_and_disabled_thinking():
     out = OpenAICompatibleTextProcessor(urlopen=transport).suggest_dictation(settings, "我带", "前文", {"scene":"对话","context":"野餐垫"})
     assert out == "我带野餐垫。" and calls[0]["thinking"] == {"type":"disabled"} and "reasoning" not in calls[0]
     messages = calls[0]["input"]
-    assert messages[0]["content"][0]["text"] == (Path(__file__).resolve().parents[1]/"tools/data/asr_recovery_fragment_joint_v2.txt").read_text()
+    assert messages[0]["content"][0]["text"] == (Path(__file__).resolve().parents[1]/"tools/data/asr_recovery_fragment_joint_v3.txt").read_text()
     assert json.loads(messages[1]["content"][0]["text"]) == {"scene":"对话","context":"野餐垫","before_cursor":"前文","asr_final":"我带"}
 
 

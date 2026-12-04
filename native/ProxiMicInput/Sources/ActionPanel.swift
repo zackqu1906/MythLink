@@ -256,8 +256,8 @@ final class ActionPanel: NSObject {
         automatic = session.automaticMode
         finishAvailable = automatic && session.phase == .listening && session.automaticStage.isEmpty
         let pendingDictation = [.listening, .finishing].contains(session.phase) && !session.editRequested
-        polishAvailable = manualPolish && !automatic && (pendingDictation || session.canPolish)
-        polishDetail = pendingDictation ? "结束听写并润色本句" : "润色本句"
+        polishAvailable = manualPolish && !automatic && (pendingDictation || session.canPolish || session.canPolishPrevious)
+        polishDetail = pendingDictation ? "结束听写并润色本句" : session.canPolishPrevious ? "润色上一句" : "润色本句"
         retryMode = historyActionMode == "retry"
         historyMode = (retryMode || redoEnabled) && session.historyReady
         let nextVisualState = "\(session.phase)|\(presentation.title)|\(presentation.isError)|\(session.canCancel)|\(session.canEdit)|\(polishAvailable)|\(historyDepth > 0)|\(redoAvailable)"
