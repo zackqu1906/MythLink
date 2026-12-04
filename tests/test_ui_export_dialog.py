@@ -65,7 +65,7 @@ def test_themed_picker_fresh_choice_icons_folder_and_cancel(inline_ui, monkeypat
     selection = controller.exportSelection
     before = list(bridge.messages)
     root.resize(*size); root.show()
-    root.setProperty("topPadding", 28)  # macOS traffic-light safe area.
+    root.setProperty("topPadding", 52)  # macOS unified toolbar safe area.
     root.openCategory("records", ""); QTest.qWait(160)
     click_in_settings(root, "exportVoiceHistoryButton")
     QTest.qWait(50)

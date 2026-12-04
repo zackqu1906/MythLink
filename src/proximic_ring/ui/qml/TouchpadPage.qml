@@ -260,7 +260,8 @@ ScrollView {
                         Slider {
                             objectName: "touchpadScrollGainSlider"
                             Layout.fillWidth: true; Layout.minimumWidth: 0
-                            from: 0.25; to: 3; stepSize: 0.05; value: page.touchpad.scrollGain
+                            from: page.touchpad.scrollGainMin; to: page.touchpad.scrollGainMax
+                            stepSize: 0.05; value: page.touchpad.scrollGain
                             enabled: page.touchpad.raw2Supported && page.touchpad.scroll && !page.touchpad.busy
                             Accessible.name: "滚动速度"; onMoved: page.touchpad.scrollGain = value
                         }

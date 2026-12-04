@@ -30,7 +30,7 @@ def test_redesigned_routes_preserve_configuration(inline_ui, tmp_path, size):
     event(phase="idle", ready=True)
     seed_history(controller)
     root.resize(*size)
-    root.setProperty("topPadding", 28)  # Native macOS traffic-light safe area.
+    root.setProperty("topPadding", 52)  # macOS unified toolbar safe area.
     root.show()
     QTest.qWait(100)
     settings = {k: controller._settings.value(k) for k in controller._settings.allKeys()}
