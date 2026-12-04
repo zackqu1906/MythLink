@@ -101,7 +101,11 @@ public:
         *text = SysAllocString(description);
         return *text ? S_OK : E_OUTOFMEMORY;
     }
-    HRESULT STDMETHODCALLTYPE GetTooltipString(BSTR* text) override { return GetText(text); }
+    HRESULT STDMETHODCALLTYPE GetTooltipString(BSTR* text) override {
+        if (!text) return E_POINTER;
+        *text = SysAllocString(L"");
+        return *text ? S_OK : E_OUTOFMEMORY;
+    }
     HRESULT STDMETHODCALLTYPE GetIcon(HICON* icon) override {
         if (!icon) return E_POINTER;
         *icon = static_cast<HICON>(LoadImageW(module, MAKEINTRESOURCEW(IDI_MYTHLINK), IMAGE_ICON,

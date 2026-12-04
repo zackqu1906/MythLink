@@ -51,6 +51,9 @@ struct WalkSignal {
     private var loggedTrend: Trend?
     private var loggedNearThreshold: Double?
     static let walkingThreshold = 0.83
+    static let thresholds = ["score": walkingThreshold, "lock_drop_db": lockDropDB,
+                             "wake_step_db": wakeStepDB, "wake_median_rise_db": wakeMedianRiseDB,
+                             "wake_separation_db": wakeSeparationDB]
 
     // The last positive sample can precede a gap, a disconnect or a below-threshold score.
     func bandEnd(at time: Int, reason: String) -> [String: Any]? {

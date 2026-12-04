@@ -90,7 +90,7 @@ class CaptureOverlay(QWidget):
         layout.addLayout(information, 1)
         self.confirm = QPushButton(controller.confirm_label)
         self.confirm.setObjectName('captureConfirm')
-        self.confirm.setToolTip(controller.confirm_hint)
+        self.confirm.setAccessibleDescription(controller.confirm_hint)
         self.confirm.clicked.connect(controller.confirm)
         layout.addWidget(self.confirm)
         for button in (self.back, self.confirm):
@@ -107,7 +107,7 @@ class CaptureOverlay(QWidget):
                   'selecting': f'{corner}另一个角', 'preview': '选区已就绪'}
         exit_hint = self.controller.exit_hint
         self.back.setText('← ' + exit_hint)
-        self.back.setToolTip(exit_hint + ' · Esc')
+        self.back.setAccessibleDescription(exit_hint + ' · Esc')
         hints = {'preparing': exit_hint,
                  'locating': f'移动光标到两个对角，分别{select}',
                  'selecting': f'移动光标预览 · 再次{select}确定选区', 'preview': self.controller.preview_hint}

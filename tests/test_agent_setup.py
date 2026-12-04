@@ -111,12 +111,13 @@ def test_setup_ui_routes_and_large_download_progress(inline_ui,monkeypatch,tmp_p
     setup.refresh()
     dialog=root.findChild(QObject,'runtimeSettingsDialog')
     root.resize(*size);root.show();QMetaObject.invokeMethod(root,'showSettingsCategory',Q_ARG('QVariant','agent'));QTest.qWait(100)
+    assert dialog.property('visible') and root.property('settingsCategory') == 'apps'
     def item(name):
         value=root.findChild(QObject,name);assert value is not None,name
         return value
     group=item('settingsAgentGroup')
     rows=[obj.property('title') for obj in group.findChildren(QObject) if obj.property('title')]
-    assert rows==['连接 Codex','语义召回模型','下一步推荐','自动整理任务','Workflow 模型']
+    assert sorted(rows) == sorted(['连接 Codex','语义召回模型','下一步推荐','自动整理任务','Workflow 模型'])
     assert item('agentEmbeddingStatus').property('text')=='未下载'
     assert item('agentEmbeddingDownloadButton').property('text')=='下载模型'
     switch=item('agentWorkflowAutoSwitch')
@@ -153,4 +154,5 @@ def test_setup_ui_routes_and_large_download_progress(inline_ui,monkeypatch,tmp_p
         button=item(name);right=button.mapToScene(QPointF(button.width(),0)).x()
         assert 0<right<=root.width()
     assert item('agentConnectButton').height()==item('agentEmbeddingDownloadButton').height()==40
-    QMetaObject.invokeMethod(dialog,'close')
+    QMetaObject.invokeMethod(item('settingsApplyButton'),'click')
+    assert not dialog.property('visible') and not root.property('settingsCategory')

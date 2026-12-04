@@ -51,6 +51,8 @@ _RECORDING_POLL_S = 20.0
 _RECORDING_PAGE_BYTES = 2048
 _RECORDING_PAGE_TIMEOUT_S = 2.0
 RECORDING_SYNC_MESSAGE = "正在同步戒指录音…"
+# Allow several 100 ms live frames to arrive after the flash transfer.
+_POST_RECORDING_PCM_GRACE_S = 0.4
 
 
 def _connection_backend() -> str:
@@ -754,7 +756,7 @@ class RingAudioSource(AudioSource):
         await self._print_battery_status(session)
         await self._battery_refresh_loop(session)
 
-    async def _recording_sync_loop(self, session) -> None:
+    async def _recording_sync_loop(self, session, check_live_mic: asyncio.Event) -> None:
         address = session.target_address.lower()
         status = ""
 
@@ -766,12 +768,14 @@ class RingAudioSource(AudioSource):
                     self.recording_status(message)
 
         completed = None
+        finished = False
         try:
             while not self._stop.is_set():
                 try:
                     latest = await session.mic_recording_list(timeout_s=1.0)
                     if latest is not None and latest != completed:
                         if self.recording_known is None or not self.recording_known(address, latest):
+                            finished = True  # Polling also finds notes whose FINISHED was missed.
                             publish(RECORDING_SYNC_MESSAGE)
                             await self._sync_recordings(session, address, latest, completed)
                         completed = latest
@@ -785,9 +789,36 @@ class RingAudioSource(AudioSource):
                 except Exception as exc:
                     publish("同步录音失败，稍后重试")
                     log.warning("Ringo recording sync failed: %s", exc)
-                await session.wait_mic_recording_finished(_RECORDING_POLL_S)
+                if finished:
+                    check_live_mic.set()
+                finished = await session.wait_mic_recording_finished(_RECORDING_POLL_S)
         finally:
             publish("")
+
+    async def _restore_live_mic_after_recording(self, session) -> bool:
+        def live_requested():
+            return self.audio_enabled and not self._pause_stream_requested.is_set() and not self._stop.is_set()
+
+        baseline = self.pcm_callbacks
+        if await self._wait_for_new_pcm(baseline, _POST_RECORDING_PCM_GRACE_S) or not live_requested():
+            return True
+        # A second button recording may already own the microphone.
+        status = await session.mic_recording_status_get(timeout_s=1.0)
+        if not live_requested() or self.pcm_callbacks > baseline:
+            return True
+        if status is None or status.recording:
+            return False
+        # Flash capture can stop live notifications while the SDK still
+        # considers MIC active. Close the old decoder before the next MIC ON.
+        if session.mic_active:
+            await session.mic_off()
+            await asyncio.sleep(_MIC_RESTART_PAUSE_S)
+        if not live_requested():
+            return True
+        restored = await self._start_mic_and_wait(session, timeout_s=_INITIAL_PCM_TIMEOUT_S)
+        if restored:
+            print("[STREAM] Live PCM resumed after Ringo flash recording")
+        return restored
 
     async def _sync_recordings(self, session, address: str, latest, completed) -> None:
         from ring_python_sdk.core.constants import MIC_ENCODE_ADPCM, MIC_RECORD_FLAG_ADPCM
@@ -1038,6 +1069,8 @@ class RingAudioSource(AudioSource):
         walk_task = None
         battery_refresh_task: asyncio.Task[None] | None = None
         recording_sync_task: asyncio.Task[None] | None = None
+        check_live_mic = asyncio.Event()
+        mic_retry_at = None
 
         try:
             connected = await self._connect_until_stopped(session)
@@ -1120,7 +1153,7 @@ class RingAudioSource(AudioSource):
 
             if self.recording_observer is not None and not is_r1 and not self.microphone_unavailable_reason:
                 recording_sync_task = asyncio.create_task(
-                    self._recording_sync_loop(session), name="proximic-ringo-recording-sync",
+                    self._recording_sync_loop(session, check_live_mic), name="proximic-ringo-recording-sync",
                 )
 
             # Start the stall timer from MIC ON.  If the Ring never sends the
@@ -1169,6 +1202,8 @@ class RingAudioSource(AudioSource):
                     if remaining_pause > 0:
                         await asyncio.sleep(remaining_pause)
                     self._stream_paused.clear()
+                    check_live_mic.clear()
+                    mic_retry_at = None
                     try:
                         started = await self._start_mic_and_wait(
                             session, timeout_s=_INITIAL_PCM_TIMEOUT_S,
@@ -1192,6 +1227,22 @@ class RingAudioSource(AudioSource):
                     last_seen_callbacks = self.pcm_callbacks
                     last_progress_at = time.monotonic()
                     self._resume_finished.set()
+                    continue
+
+                # Only the stream owner sends MIC commands. A new FINISHED
+                # can wake a deferred recovery as soon as the next note ends.
+                if check_live_mic.is_set() or (mic_retry_at is not None and time.monotonic() >= mic_retry_at):
+                    check_live_mic.clear()
+                    try:
+                        restored = await self._restore_live_mic_after_recording(session)
+                    except Exception as exc:
+                        log.warning("Ringo live MIC recovery after flash recording failed: %s", exc)
+                        restored = False
+                    mic_retry_at = None if restored else time.monotonic() + _RECORDING_POLL_S
+                    if restored:
+                        last_seen_callbacks = self.pcm_callbacks
+                        last_progress_at = time.monotonic()
+                        stall_reported = False
                     continue
 
                 callbacks_now = self.pcm_callbacks
@@ -1227,7 +1278,8 @@ class RingAudioSource(AudioSource):
                 stalled_for = now - last_progress_at
 
                 if (
-                    not startup_recovery_attempted
+                    mic_retry_at is None
+                    and not startup_recovery_attempted
                     and self.pcm_callbacks <= _EARLY_STARTUP_MAX_CALLBACKS
                     and stalled_for >= _EARLY_STARTUP_STALL_S
                 ):
@@ -1263,8 +1315,8 @@ class RingAudioSource(AudioSource):
                 # Heavy local inference can briefly delay both this coroutine
                 # and Bleak's notification callbacks.  Yield once so queued or
                 # newly-arriving notifications are handled before declaring a
-                # physical stream failure.  Outside the one-shot early-startup
-                # recovery above, no MIC restart or BLE reconnect is attempted.
+                # stream stall. Recovery for a completed flash recording is
+                # handled separately above.
                 await asyncio.sleep(_WATCHDOG_CONFIRM_S)
                 callbacks_confirmed = self.pcm_callbacks
                 if callbacks_confirmed > last_seen_callbacks:

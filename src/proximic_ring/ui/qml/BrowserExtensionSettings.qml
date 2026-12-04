@@ -17,7 +17,6 @@ FigmaFormGroup {
         controlWidth: 268
         description: group.bridge.chromeDevelopment ? "打开扩展页 → 加载扩展文件夹 → 允许网站访问。" : "从 Chrome 应用商店添加，再允许网站访问。"
         SettingsStatusAction {
-            preferenceStyle: true
             statusObjectName: "chromeExtensionStatus"
             statusText: group.bridge.chromeSummary
             statusReady: group.bridge.chromeConnected
@@ -33,7 +32,6 @@ FigmaFormGroup {
         controlWidth: 268
         description: "打开扩展页 → 勾选 Mythlink → 允许网站访问。"
         SettingsStatusAction {
-            preferenceStyle: true
             statusObjectName: "safariExtensionStatus"
             statusText: group.bridge.safariSummary
             statusReady: group.bridge.safariConnected
@@ -43,6 +41,7 @@ FigmaFormGroup {
             onClicked: group.setupRequested("safari")
         }
     }
+    UiNotice { Layout.fillWidth: true; visible: text.length > 0; text: group.bridge.message; wrapMode: Text.Wrap }
     Label {
         Layout.fillWidth: true
         text: "连接后自动识别网页媒体，进入场景时会显示提示。播放器状态只在本机传递。"

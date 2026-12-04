@@ -34,6 +34,7 @@ def connected_ui(inline_ui, monkeypatch):
     root.show()
     QMetaObject.invokeMethod(root, "showSettingsCategory", Q_ARG("QVariant", "audio"))
     QTest.qWait(120)
+    assert root.property("settingsCategory") == "voice" and item(root, "audioSourceCombo").property("visible")
     yield c, bridge, root, busy, row, initial
     c._audio_settings_timer.stop()
 
@@ -47,12 +48,14 @@ def test_connected_selection_waits_for_complete_turn_and_commits_after_audio_ack
     combo = item(root, "audioSourceCombo")
     combo.setProperty("currentIndex", 1)
     QMetaObject.invokeMethod(combo, "activated", Q_ARG("int", 1))
-    c.speechControlMode = "proximity"
+    mode = item(root, "speechControlModeCombo")
+    assert mode.property("checked") is True
+    assert QMetaObject.invokeMethod(mode, "click")
     assert c._active_audio_configuration() == initial
     assert changes.claim() is None and "处理完成后生效" in c.audioSettingsStatus
     assert c._settings.value("audio/source", "ring") == "ring"
     assert item(root, "audioSourceCombo").property("currentIndex") == 1
-    assert item(root, "speechControlModeCombo").property("currentIndex") == 0
+    assert mode.property("checked") is False
     assert combo.property("displayText") == row["name"]
     assert root.findChild(QObject, "microphoneDeviceCombo") is None
     assert all(item(root, name).property("enabled") for name in (
@@ -75,7 +78,7 @@ def test_connected_selection_waits_for_complete_turn_and_commits_after_audio_ack
     assert c._settings.value("audio/source") == "microphone" and c.connected
     assert "已生效" in c.audioSettingsStatus and not c.audioSettingsError
     assert c.inlineInput.status == phase and bridge.messages == messages and c.gestureBindings == bindings
-    QTest.qWait(400)  # Let the Material popup transition finish before capture.
+    QTest.qWait(100)
     shots = Path(os.environ.get("MYTHLINK_SCREENSHOT_DIR", str(tmp_path)))
     shots.mkdir(parents=True, exist_ok=True)
     assert root.grabWindow().save(str(shots / f"connected-audio-settings-{size[0]}.png"))
@@ -96,7 +99,7 @@ def test_failed_switch_reverts_controls_and_does_not_persist_failed_choice(conne
     assert {key: c._settings.value(key) for key in c._settings.allKeys()} == before
     assert "已恢复" in c.audioSettingsStatus and c.audioSettingsError and c.connected
     assert item(root, "audioSourceCombo").property("currentIndex") == 0
-    assert item(root, "speechControlModeCombo").property("currentIndex") == 1
+    assert item(root, "speechControlModeCombo").property("checked") is True
 
 
 def test_rapid_changes_keep_newest_selection_and_ignore_old_connection_completion(connected_ui):
@@ -110,7 +113,7 @@ def test_rapid_changes_keep_newest_selection_and_ignore_old_connection_completio
     changes.complete(first, success=True)
     c._audio_configuration_finished(changes, first, "")
     assert c.speechControlMode == "gesture" and changes.pending
-    assert item(root, "speechControlModeCombo").property("currentIndex") == 0
+    assert item(root, "speechControlModeCombo").property("checked") is False
     second = changes.claim()
     assert second.configuration == AudioConfiguration("microphone", row["value"], "proximity")
     # The next BLE connection must reject this old connection's queued result.
@@ -129,12 +132,19 @@ def test_disconnect_discards_pending_selection_without_persisting_it(connected_u
     assert "取消" in c.audioSettingsStatus
 
 
-@pytest.mark.parametrize("combo_name", ["audioSourceCombo", "voiceAudioSourceCombo"])
-def test_single_menu_selects_a_real_device_in_one_request(connected_ui, combo_name):
+@pytest.mark.parametrize("entry", ["settings", "voice_page"])
+def test_single_menu_selects_a_real_device_in_one_request(connected_ui, entry):
     c, _, root, busy, row, initial = connected_ui
     busy[0] = False
-    combo = item(root, combo_name)
-    assert item(root, "audioSourceCombo").property("visible")
+    if entry == "voice_page":
+        assert QMetaObject.invokeMethod(root, "showVoice", Q_ARG("QVariant", False))
+        QTest.qWait(45)
+        assert not root.property("settingsCategory")
+        assert QMetaObject.invokeMethod(item(root, "voiceSettingsButton"), "click")
+        QTest.qWait(45)
+        assert root.property("settingsCategory") == "voice" and root.property("settingsAnchor") == "capture"
+    combo = item(root, "audioSourceCombo")
+    assert combo.property("visible")
     assert c.audioInputs == [{"label": "Ring 麦克风", "value": "ring"},
                              {"label": row["name"], "value": row["value"]}]
     assert root.findChild(QObject, "microphoneDeviceRow") is None
@@ -146,8 +156,6 @@ def test_single_menu_selects_a_real_device_in_one_request(connected_ui, combo_na
     assert request.configuration == AudioConfiguration("microphone", row["value"], "gesture")
     assert c._active_audio_configuration() == initial
     assert combo.property("displayText") == row["name"]
-    for name in ("audioSourceCombo", "voiceAudioSourceCombo"):
-        assert item(root, name).property("displayText") == row["name"]
     c._audio_configuration_started(changes)
     assert item(root, "audioSettingsStatus").property("text") == c.audioSettingsStatus
 

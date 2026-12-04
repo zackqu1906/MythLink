@@ -100,7 +100,13 @@ class InputSourceReturn(QObject):
             history.get("edit_replays", {}).update(c._edit_replays)
             c._edit_replays = history.get("edit_replays", {})
         elif state.get("undo_history_depth") == 0:
+            # System undo has no native history stack. An empty follow-up can
+            # still polish the one predecessor retained by this input client.
+            source = state.get("previous_polish_utterance_id")
+            previous_session = (history["sessions"] if history else c._utterance_sessions).get(source)
             c._utterance_sessions.clear()
+            if previous_session:
+                c._utterance_sessions[source] = previous_session
             c._edit_replays.clear()
             c._remember_session()
 

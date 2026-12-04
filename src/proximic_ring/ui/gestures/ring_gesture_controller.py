@@ -393,6 +393,7 @@ class RingGestureController(QObject):
                 return False
             generation = self._generation
         service, bindings = self.owner._app_gestures, self.owner._gesture_bindings
+        guide = getattr(self.owner, "firstUseVoiceGuide", None)
         endpoint = name in bindings.confirm + bindings.end
         if endpoint and service.windows_pointer_owns_gesture(name, bindings) and not busy:
             if not global_action and not service.foreground_has_binding(name):
@@ -405,9 +406,9 @@ class RingGestureController(QObject):
                 or agent.recommendations.owns_input_focus()):
             # This is our known Qt editor. A conflicting app/global assignment
             # must not send its configured voice key through AXSystemDialog.
-            return True
+            return not (guide and guide.blocks_gesture(name))
         if endpoint and busy:
-            return True
+            return not (guide and guide.blocks_gesture(name))
         start_focus = None
         end_only = endpoint and name not in bindings.confirm
         input_only = (endpoint and not global_action
@@ -420,6 +421,8 @@ class RingGestureController(QObject):
             start_focus = inline.capture_start_focus(require_editable=True)
             confirmed = time.monotonic()
             if start_focus is not None and start_focus.status == "text" and len(start_focus.target or ()) == 6:
+                if guide and guide.blocks_gesture(name, target=start_focus.target):
+                    return False
                 observe_gesture(self.owner, identity, application=start_focus.target[3], focus="text")
                 inline.pin_start_focus(start_focus.target, confirmed)
                 if preview is not None:
@@ -431,6 +434,8 @@ class RingGestureController(QObject):
             self._sceneRequested.emit(ModeGestureEvent(routed, generation), connection)
             return False
         if routed.route == "ignored":
+            return False
+        if routed.route == "input" and guide and guide.blocks_gesture(name, target=routed.input_method_target):
             return False
         if routed.route == "input" and endpoint:
             if end_only or len(routed.input_method_target or ()) != 6:

@@ -66,7 +66,7 @@ def fitted_core_title(text):
     """At most two measured lines in an inscribed rectangle, never outside it.
 
     Keep the primary information large; only the display is elided when even
-    the minimum readable size cannot fit. The full name remains in the tooltip.
+    the minimum readable size cannot fit. The full name remains available to assistive technology.
     """
     text=' '.join(text.split()) or '······'
     for size in range(19,14,-1):
@@ -206,12 +206,12 @@ class RecommendationWheel(QWidget):
         for child in self.tiles+self.labels:child.hide();child.deleteLater()
         self.tiles=[];self.labels=[];self.active=None;self.hover=None;self.highlights=[0.]*4;self.mode='hub'
 
-    def add_item(self, rank, title, subtitle, tooltip, available):
+    def add_item(self, rank, title, subtitle, summary, available):
         node=WheelTarget(self,rank);label=WheelTarget(self,rank,label=True)
         for target in (node,label):
             target.title=title;target.subtitle=subtitle;target.icon=icon_for(title)
-            target.setAccessibleName(title);target.setAccessibleDescription(subtitle)
-            target.setToolTip(tooltip);target.setEnabled(available)
+            target.setAccessibleName(title);target.setAccessibleDescription(summary or subtitle)
+            target.setEnabled(available)
             target.hovered.connect(self.set_hover)
             target.clicked.connect(lambda checked=False,r=rank:self.chosen.emit(r));target.show()
         self.tiles.append(node);self.labels.append(label);self.arrange()
@@ -228,8 +228,6 @@ class RecommendationWheel(QWidget):
         self.animation.stop();self._start=self.highlights[:]
         self._end=[float(i== (self.active or self.hover)) for i in range(1,5)]
         self.animation.setStartValue(0.);self.animation.setEndValue(1.);self.animation.start();self.update()
-        current=self.active or self.hover
-        self.setToolTip(self.tiles[current-1].title if current else '选择一个方向 · Esc 关闭')
         self.shapeChanged.emit()
 
     def _animate(self,value):

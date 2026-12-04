@@ -629,8 +629,12 @@ def test_asr_context_records_sent_structure_but_event_only_keeps_summary(tmp_pat
     assert "context_data" not in context_event
 
 
-def test_slow_branch_trace_updates_the_same_interaction(tmp_path):
-    collector = ModificationDatasetCollector(tmp_path / "dataset", "anonymous-1")
+@pytest.mark.parametrize("trace_first", [False, True])
+def test_slow_branch_trace_updates_the_same_interaction(tmp_path, trace_first):
+    published = []
+    collector = ModificationDatasetCollector(tmp_path / "dataset", "anonymous-1", on_saved=published.append)
+    collector.record_audio(3, np.zeros(160, dtype=np.float32))
+    collector.record_asr_update(_update(3, "改得更正式", final=True))
     request = TextProcessingRequest(
         request_id=30,
         session_id=3,
@@ -641,16 +645,20 @@ def test_slow_branch_trace_updates_the_same_interaction(tmp_path):
     )
     collector.record_text_request(request)
     completed = _result(30, 3, "正式文本。", "fragment")
-    collector.record_llm_result(30, replace(completed, llm_branches=()))
     record_path = next(collector.interactions_root.glob("*/record.json"))
-    record = json.loads(record_path.read_text(encoding="utf-8"))
-    assert record["llm"]["requests"][0]["branches"] == []
-
+    if not trace_first:
+        collector.record_llm_result(30, replace(completed, llm_branches=()))
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        assert record["llm"]["requests"][0]["branches"] == []
+    published.clear()
     collector.record_llm_branches(
         30,
         completed.llm_branches,
         completed.winner_branch,
     )
+    assert published and published[-1]["interactionId"] == collector.interaction_id_for_session(3)
+    if trace_first:
+        collector.record_llm_result(30, replace(completed, llm_branches=()))
     record = json.loads(record_path.read_text(encoding="utf-8"))
     request_record = record["llm"]["requests"][0]
     branch_rows = request_record["branches"]

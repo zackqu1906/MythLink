@@ -28,14 +28,12 @@ def test_settings_combo_changes_persistent_variant_and_renders(inline_ui,monkeyp
     from PySide6.QtCore import QObject,QMetaObject,Q_ARG,QSettings,QPointF
     from PySide6.QtQuick import QQuickItem
     from PySide6.QtTest import QTest
-    from test_ui_shell import visual_child
     c,_,_,root,event=inline_ui
     event(phase='idle',ready=True)
     monkeypatch.setattr(c._text_processing_worker,'warmup_router',lambda:None)
     c.inputRoutingMode='manual_routed_edit'
     root.resize(1200,780);root.show()
-    QMetaObject.invokeMethod(root,'showSettings',Q_ARG('QVariant',0))
-    QMetaObject.invokeMethod(visual_child(root.contentItem(), 'settingsAudioEntry'), 'clicked')
+    root.openCategory('voice', 'routedEditVariantRow')
     QTest.qWait(100)
     row=root.findChild(QQuickItem,'routedEditVariantRow')
     combo=root.findChild(QObject,'routedEditVariantCombo')
@@ -53,9 +51,12 @@ def test_settings_combo_changes_persistent_variant_and_renders(inline_ui,monkeyp
     assert row.width()>300 and combo.property('width')>150
     assert root.grabWindow().save('/private/tmp/boundary-edit-settings.png')
     for mode in ['manual','auto']:
-        c.inputRoutingMode=mode;QTest.qWait(20);assert not row.isVisible()
-    c.inputRoutingMode='manual_routed_edit';QTest.qWait(20)
-    assert row.isVisible() and c.routedEditVariant==ROUTED_EDIT_BOUNDARY
+        c.inputRoutingMode = mode
+        QTest.qWait(20)
+        assert row.isVisible() and not row.isEnabled()
+    c.inputRoutingMode = 'manual_routed_edit'
+    QTest.qWait(20)
+    assert row.isEnabled() and c.routedEditVariant == ROUTED_EDIT_BOUNDARY
 
 @pytest.mark.parametrize('variant',[ROUTED_EDIT_BOUNDARY,ROUTED_EDIT_SIX_CLASS,ROUTED_EDIT_HYBRID])
 def test_reexecution_uses_original_variant_after_setting_changes(inline_ui,monkeypatch,variant):

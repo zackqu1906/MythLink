@@ -42,6 +42,20 @@ def _write(store, prefix, profile):
         store.setValue(f"{prefix}/{key}", getattr(profile, attr))
 
 
+def editable_service_profiles(store, active):
+    """Read the editable fields without activating a different inference service."""
+    return {provider: {key: getattr(profile, attr) for key, attr in _FIELDS.items()}
+            for provider in _DEFAULTS
+            for profile in [active if active.provider == provider
+                            else _read(store, provider, f"llm/profiles/{provider}")]}
+
+
+def update_inactive_service(store, provider, field, value):
+    if provider not in _DEFAULTS or field not in _FIELDS or provider == LLM_PROVIDER_LOCAL:
+        raise ValueError("Unknown editable service field")
+    store.setValue(f"llm/profiles/{provider}/{field}", value.strip())
+
+
 def screen_context_service(store, *, timeout_s: float) -> LLMSettings:
     """Use the current Ark credentials for screen OCR, without switching the editor."""
     prefix = ("llm" if store.value("llm/provider") == LLM_PROVIDER_VOLCENGINE

@@ -57,23 +57,80 @@ def edit_route_summary(request):
     return " → ".join(names.get(_dict(step).get("name"), "模型处理") for step in _list(request.get("edit_steps")))
 
 
+def _edit_step_detail(step, call):
+    """Render only the edit evidence, including each candidate's full replacement text."""
+    data = _dict(step.get('model_input'))
+    fields = []
+    labels = {'old_word': '待改原词', 'phonetic_candidates': '读音候选', '备选': '候选位置与替换全文'}
+    for key, value in data.items():
+        if key == '备选':
+            value = '\n\n'.join(f"{c['编号']}. {c['原词']}\n{c['仅替换后的全文']}" for c in _list(value)
+                                if isinstance(c, dict) and {'编号', '原词', '仅替换后的全文'} <= c.keys())
+        elif key == '各位置允许的写法':
+            positions = []
+            for i, slot in enumerate(_list(value), 1):
+                number = _dict(slot).get('编号', i)
+                words = _dict(slot).get('写法', slot)
+                positions.append(f"T{number}  " + '、'.join(_text(w) for w in _list(words)))
+            value = '\n'.join(positions)
+        elif isinstance(value, list):
+            value = '、'.join(_text(v) for v in value)
+        if value or key in ('备选', '可能的原文片段（可全部舍弃）', '各位置允许的写法', '初稿', '候选初稿'):
+            fields.append(f"{labels.get(key, key)}\n{value or '（空）'}")
+
+    try:
+        reply = _dict(json.loads(_text(call.get('output'))))
+    except ValueError:
+        reply = {}
+    index = reply.get('index')
+    if type(index) is int:
+        fields.append('模型返回未选定位置' if index == 0 else f'模型返回候选编号 {index}')
+    decisions = {'keep': '保留初稿' if call.get('name') == 'review_edit' else '保留原文',
+                 'edit': '继续编辑初稿', 'translate': '翻译初稿', 'accept': '接受初稿',
+                 'revise': '修订初稿', 'replace': '替换原词', 'whole': '按整段处理'}
+    decision = decisions.get(_text(reply.get('decision')))
+    if decision:
+        fields.append('模型判断 · ' + decision)
+    if reply.get('decision') == 'replace':
+        change = _text(reply.get('old')) + ' → ' + _text(reply.get('new'))
+        occurrence = reply.get('occurrence')
+        if type(occurrence) is int:
+            change += '（全部位置）' if occurrence == 0 else f'（第 {occurrence} 处）'
+        fields.append(change)
+    if reply.get('tail'):
+        fields.append('剩余要求\n' + _text(reply['tail']))
+    if isinstance(reply.get('modified_text'), str) and (reply['modified_text'] or not decision):
+        fields.append('模型返回正文\n' + (reply['modified_text'] or '（空文本）'))
+    return '\n\n'.join(fields)
+
+
 def _hybrid_history(request):
     route = edit_route_summary(request)
     pipeline = request.get("edit_pipeline")
+    calls = [_dict(call) for call in _list(request.get("edit_steps"))]
     if not isinstance(pipeline, dict):
-        return route, [], len(_list(request.get("edit_steps"))), "旧记录未保存分步耗时" if route else ""
+        rows = [dict(label=f'模型请求 {i}', time='', detail=detail) for i, call in enumerate(calls, 1)
+                if (detail := _edit_step_detail({}, call))]
+        return route, rows, len(calls), "旧记录未保存分步耗时或输入候选" if route else ""
 
     rows = []
     count = 0
     for step in _list(pipeline.get("steps")):
         step = _dict(step)
         kind = step.get("kind")
-        count += int(kind == "model")
+        detail = ''
+        if kind == "model":
+            call = calls[count] if count < len(calls) else {}
+            detail = _edit_step_detail(step, call)
+            count += 1
         actor = {"rule": "规则", "model": "模型", "context": "上下文"}.get(kind, "")
         status = {"failed": "失败", "cancelled": "已中止"}.get(step.get("status"), "")
         rows.append({"label": " · ".join(filter(None, (actor, _text(step.get("label"))))),
-                     "time": " · ".join(filter(None, (_step_duration(step.get("duration_ms")), status)))})
-    return route, rows, count, ""
+                     "time": " · ".join(filter(None, (_step_duration(step.get("duration_ms")), status))),
+                     "detail": detail})
+    missing_inputs = any(_dict(step).get('kind') == 'model' and 'model_input' not in step
+                         for step in _list(pipeline.get('steps')))
+    return route, rows, count, '这条记录未保存分步输入候选' if missing_inputs else ''
 
 
 def _model(name, provider=""):
@@ -217,6 +274,72 @@ def _request_output(request):
     return '已取消' if status == 'cancelled' else '未保存可读输出'
 
 
+def _manual_edit_branches(request):
+    names = {'fragment': '片段替换', 'full': '全文改写'}
+    rows = []
+    for branch in _list(request.get('branches')):
+        branch = _dict(branch)
+        name = branch.get('branch')
+        if name not in names:
+            continue
+        won = branch.get('won') or name == request.get('winner_branch')
+        status = '已选用' if won else {'valid': '通过校验', 'invalid': '未通过校验'}.get(branch.get('validation'), '')
+        elapsed = branch.get('latency_s')
+        detail = _error(branch.get('error')) or _text(branch.get('candidate_text'))
+        if not detail and branch.get('validation') == 'valid':
+            detail = '（空文本）'
+        rows.append(dict(label=' · '.join(filter(None, (names[name], status))), detail=detail,
+                         time=_duration(elapsed * 1000) if isinstance(elapsed, (int, float)) else ''))
+    if not rows and request.get('winner_branch') in names:
+        rows.append(dict(label=names[request['winner_branch']] + ' · 已选用', time='', detail=''))
+    return rows
+
+
+def _vocabulary_candidates(entries):
+    lines = []
+    for entry in _list(entries):
+        hint = _dict(entry)
+        word = _text(hint.get('word'))
+        if not word:
+            continue
+        heard = _text(hint.get('heard'))
+        previous = _text(hint.get('previous_asr'))
+        line = f'{heard} → {word}' if heard else word
+        if previous:
+            line += f'（历史误识别：{previous}）'
+        lines.append(line)
+    return '\n'.join(lines)
+
+
+def _polish_input_items(request, key):
+    """Read the saved user message. The user's vocabulary may have changed since this request."""
+    content = _text(_dict(request.get('input')).get('user_content'))
+    plain = re.fullmatch(r'<语音转写>\n(.*)\n</语音转写>', content, re.DOTALL)
+    if plain:
+        return [dict(key=key + '_asr_final', title='听写原文', text=plain[1],
+                     description='本次仅使用原文，没有纠错草稿或候选词。')]
+    try:
+        payload = _dict(json.loads(content))
+    except ValueError:
+        payload = {}
+    def replacements(field):
+        return '\n'.join(f'{pair[0]} → {pair[1]}' for pair in _list(payload.get(field))
+                         if isinstance(pair, list) and len(pair) == 2 and all(isinstance(v, str) for v in pair))
+
+    fields = [
+        ('asr_final', '听写原文', _text(payload.get('asr_final'))),
+        ('correction_draft', '本地纠错草稿', _text(payload.get('correction_draft'))),
+        ('options', '草稿替换候选', replacements('options')),
+        ('alternatives', '其他待核对的替换', replacements('alternatives')),
+        ('personal_vocabulary', '个人热词候选', _vocabulary_candidates(payload.get('personal_vocabulary'))),
+        ('glossary', '参考词表', '、'.join(_text(word) for word in _list(payload.get('glossary')))),
+        ('verbatim', '原样保留的文字', '、'.join(_text(word) for word in _list(payload.get('verbatim')))),
+    ]
+    items = [dict(key=f'{key}_{field}', title=label, text=text or '无')
+             for field, label, text in fields if field in payload]
+    return items or [dict(key=key + '_unavailable', text='这条记录没有可读取的润色请求输入。')]
+
+
 def history_details(directory: Path, record: dict) -> dict:
     mode, asr, evidence = (_dict(record.get(key)) for key in ('mode', 'asr', 'screen_evidence'))
     capture, preparation = (_dict(record.get(key)) for key in ('screen_capture', 'context_preparation'))
@@ -237,23 +360,31 @@ def history_details(directory: Path, record: dict) -> dict:
     def section(key, title, items=None, **fields):
         return dict(key=key, title=title, items=items or [], **fields)
 
-    results, classifications = [], []
+    results, classifications, polish_inputs = [], [], []
     # Preserve each attempt's own classification and failure. A later successful
     # retry must not lend its plan to an earlier failed call.
     for index in reversed(range(len(requests))):
         request = requests[index]
         kind = request.get('task_type') or request.get('mode')
+        key = 'llm_' + str(index)
+        if kind == 'polish':
+            title = '润色草稿与候选'
+            if len(requests) > 1:
+                title += f' · 请求 {index + 1}'
+            polish_inputs.append(section(key + '_polish_input', title, _polish_input_items(request, key)))
         if edit_record and kind != 'edit':
             continue
-        routed = request.get('routing_mode', mode.get('routing')) == 'manual_routed_edit' and kind == 'edit'
+        routing = request.get('routing_mode', mode.get('routing'))
+        routed = routing == 'manual_routed_edit' and kind == 'edit'
         classification, note = _edit_classification(
             request, routed=routed, legacy_plan=mode.get('edit_plan') if index == len(requests) - 1 else None)
         model = _model(request.get('model'), request.get('provider'))
         latency = request.get('latency_ms')
         state = {'completed': '已完成', 'processing': '处理中', 'failed': '未完成', 'cancelled': '已取消'}.get(request.get('status'), '')
         failed = bool(request.get('error') or request.get('status') == 'failed')
-        key = 'llm_' + str(index)
         title = '编辑请求 ' + str(index + 1) if edit_record and len(requests) > 1 else ''
+        if kind == 'polish' and len(requests) > 1:
+            title = f'润色请求 {index + 1}'
         if routed and request.get('routed_edit_variant') == ROUTED_EDIT_HYBRID:
             path, timings, count, note = _hybrid_history(request)
             label = ROUTED_EDIT_VARIANT_LABELS[ROUTED_EDIT_HYBRID]
@@ -270,6 +401,22 @@ def history_details(directory: Path, record: dict) -> dict:
         elif classification:
             classifications.append(item(key, title=title, model=model,
                                         classificationText=classification, classificationNote=note))
+        elif kind == 'edit':
+            classifications.append(item(key, title=title, model=model))
+        if kind == 'edit':
+            flow = classifications[-1]
+            saved_input = _dict(request.get('request_input')) or _dict(request.get('input'))
+            inputs = [('instruction', '口述编辑指令', saved_input.get('utterance', saved_input.get('instruction'))),
+                      ('source', '编辑前原文', saved_input.get('editable_text', saved_input.get('target_text')))]
+            flow['editInputs'] = [dict(key=f'{key}_{field}', title=label, text=value or '（空文本）')
+                                  for field, label, value in inputs if isinstance(value, str)]
+            if routing == 'auto':
+                flow['description'] = '按自动判断选定的编辑任务生成正文。'
+            elif not routed:
+                flow['description'] = '手动编辑会并行尝试片段替换和全文改写，选用先通过校验的结果。'
+                flow['pipelineSteps'] = _manual_edit_branches(request)
+            elif request.get('routed_edit_variant') not in ROUTED_EDIT_BODY_VARIANTS:
+                flow['description'] = '同一次模型请求给出编辑分类和修改后的正文。'
         output = _request_output(request)
         other_outputs = []
         for branch in _list(request.get('branches')):
@@ -350,7 +497,8 @@ def history_details(directory: Path, record: dict) -> dict:
 
     sections = []
     if route:
-        sections.append(section('decision', '路由判断', route, warningText=warning))
+        sections.append(section('decision', '编辑流程' if edit_record else '路由判断', route, warningText=warning))
+    sections.extend(polish_inputs)
     if edit_record:
         if not results:
             results = [item('edit_result', '本次未取得编辑结果。')]
@@ -410,10 +558,16 @@ def history_details(directory: Path, record: dict) -> dict:
         if error:
             lines.append(str(error))
         output = preview.get('output')
-        sections.append(section('dictation_preview', '自动润色预览', [
+        preview_items = [
             item('preview_status', ' · '.join(lines)),
             item('preview_output', output if output else '（空文本）' if output == '' else '（无生成结果）',
-                 description='模型生成结果', model=preview.get('model', ''))]))
+                 description='模型生成结果', model=preview.get('model', ''))]
+        if 'personal_vocabulary' in preview:
+            preview_items.append(item('preview_vocabulary', _vocabulary_candidates(preview['personal_vocabulary']) or '无',
+                                      title='个人热词候选'))
+        elif preview.get('generation') in {'completed', 'failed'}:
+            preview_items.append(item('preview_vocabulary', '这条记录没有保存候选词。', title='个人热词候选'))
+        sections.append(section('dictation_preview', '自动润色预览', preview_items))
 
     sections.append(screenshot_section)
     if preparation or edit_record:

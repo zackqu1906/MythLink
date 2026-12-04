@@ -24,7 +24,6 @@ def test_changed_values_only_and_disconnect_clears_battery():
         images = []
         def setImage_(self, image): self.images.append(image)
         def setAccessibilityLabel_(self, label): self.label = label
-        def setToolTip_(self, text): self.tooltip = text
 
     button = Button()
     class Item:
@@ -34,7 +33,8 @@ def test_changed_values_only_and_disconnect_clears_battery():
     bar._item = Item()
     bar._last_state = None
     bar._last_show_info = None
-    bar._tooltip = "Mythlink"
+    bar._entries = []
+    bar._actions = []
     bar._make_status_image = lambda *state: state
     bar.setConnectionStatus(True, True, 71, False)
     bar.setConnectionStatus(True, True, 71, False)
@@ -42,7 +42,7 @@ def test_changed_values_only_and_disconnect_clears_battery():
     bar.setConnectionStatus(False, True, 70, False)
     assert button.images == [(True, 71, False, True), (True, 70, False, True), (False, None, False, True)]
     assert "未连接" in button.label
-    assert "70%" not in button.tooltip
+    assert "70%" not in button.label
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS native callback")

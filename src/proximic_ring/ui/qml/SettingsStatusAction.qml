@@ -8,7 +8,6 @@ RowLayout {
     property bool statusReady: false
     property string statusObjectName: ""
     property string statusHint: ""
-    property bool preferenceStyle: false
     property alias buttonObjectName: action.objectName
     property alias text: action.text
     property alias buttonEnabled: action.enabled
@@ -25,16 +24,13 @@ RowLayout {
         objectName: control.statusObjectName
         text: control.statusText
         color: control.statusReady ? theme.success : theme.warning
-        font.pixelSize: control.preferenceStyle ? 14 : 13
+        font.pixelSize: theme.captionSize
         wrapMode: Text.Wrap
         horizontalAlignment: Text.AlignRight
-        HoverHandler { id: statusHover }
-        ToolTip.visible: statusHover.hovered && control.statusHint.length > 0
-        ToolTip.text: control.statusHint
+        Accessible.description: control.statusHint
     }
     FigmaAction {
         id: action
-        font.pixelSize: control.preferenceStyle ? 16 : 14
         Layout.minimumWidth: implicitWidth
         Layout.maximumWidth: implicitWidth
         onClicked: control.clicked()

@@ -53,22 +53,6 @@ Rectangle {
             Layout.fillWidth: true; Layout.fillHeight: true
             wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
             textFormat: Text.PlainText
-            HoverHandler { id: planHover }
-            ToolTip {
-                id: planTip
-                objectName: "historyRecommendationPlanTooltip"
-                parent: planText
-                visible: recommendation.visible && recommendation.count > 0 && planHover.hovered
-                delay: 500
-                width: 300
-                text: recommendation.plan
-                contentItem: Text {
-                    text: planTip.text
-                    color: "#f6f8fc"; font.pixelSize: 11
-                    textFormat: Text.PlainText; wrapMode: Text.Wrap
-                }
-                background: Rectangle { color: "#ee222630"; radius: 7 }
-            }
         }
         RowLayout {
             Layout.fillWidth: true
@@ -83,21 +67,9 @@ Rectangle {
                 text: recommendation.actionLabel; enabled: recommendation.count > 0
                 implicitHeight: 26; implicitWidth: 92; focusPolicy: Qt.NoFocus
                 Accessible.name: recommendation.actionLabel + "：" + recommendation.title
+                Accessible.description: recommendation.threadTitle
                 contentItem: Text { text: parent.text; color: parent.enabled ? "#ffffff" : "#8390a6"; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { radius: 7; color: !parent.enabled ? "#304463" : parent.hovered ? "#3568d5" : "#2456c4" }
-                ToolTip {
-                    id: threadTip
-                    objectName: "historyRecommendationThreadTooltip"
-                    parent: executeButton
-                    visible: executeButton.hovered && recommendation.visible && recommendation.threadTitle.length > 0
-                    delay: 500; width: 300
-                    text: recommendation.threadTitle
-                    contentItem: Text {
-                        text: threadTip.text; textFormat: Text.PlainText; wrapMode: Text.Wrap
-                        color: "#f6f8fc"; font.pixelSize: 11
-                    }
-                    background: Rectangle { color: "#ee222630"; radius: 7 }
-                }
                 onClicked: recommendation.execute()
             }
         }

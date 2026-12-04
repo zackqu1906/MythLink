@@ -28,7 +28,7 @@ ColumnLayout {
         Label {
             Layout.fillWidth: true
             text: "安装后会在需要处理文本时加载。下载期间可以继续使用应用其他功能。"
-            color: theme.muted; font.pixelSize: 13; wrapMode: Text.Wrap
+            color: theme.muted; font.pixelSize: theme.captionSize; wrapMode: Text.Wrap
         }
     }
 

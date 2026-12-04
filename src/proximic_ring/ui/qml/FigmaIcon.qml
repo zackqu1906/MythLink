@@ -1,11 +1,13 @@
 import QtQuick
+import QtQuick.Controls.impl as Impl
 
 // Keep original exported SVGs at their intrinsic dimensions inside the slot.
 Item {
     id: icon
     property string symbol: "home"
     property bool selected: false
-    property url asset: symbol === "models" ? "../assets/figma/icon-models.svg" : ""
+    property color tint: "transparent"
+    property url asset: ""
     // Qt rounds fractional SVG bounds; callers can retain the exact export size.
     property size intrinsicSize: Qt.size(-1, -1)
     property real assetRotation: symbol === "chevron-right" ? -90 : symbol === "chevron-left" ? 90 : 0
@@ -17,6 +19,8 @@ Item {
         mail: "383-9247-icon-phosphor-envelope-simple20", settings: "383-9247-icon1", help: "383-9247-icon2",
         ring: "567-32820-frame2", wifi: "383-9247-wifi",
         history: "383-9247-icon-phosphor-file-text-regular24", clock: "383-9247-icon-phosphor-clock-regular24",
+        cpu: "settings-cpu", plug: "settings-plug",
+        tool: "259-7570-icon-phosphor-gear-six20",
         operation: "383-9247-icon-phosphor-confetti-regular24", copy: "383-9247-icon-phosphor-copy16",
         account: "259-7570-icon-phosphor-user20", close: "555-14138-icon-phosphor-close20", trash: "383-9247-trash", more: "383-9247-more-horizontal",
         "preference-settings": "259-7570-icon-phosphor-gear-six20", "preference-help": "259-7570-icon-phosphor-question20", "preference-close": "259-7570-icon-phosphor-close20",
@@ -27,12 +31,23 @@ Item {
     })
     implicitWidth: 20
     implicitHeight: 20
-    Image {
+    Impl.IconImage {
+        color: icon.tint
         anchors.centerIn: parent
-        width: icon.intrinsicSize.width >= 0 ? icon.intrinsicSize.width : implicitWidth
-        height: icon.intrinsicSize.height >= 0 ? icon.intrinsicSize.height : implicitHeight
-        source: icon.asset.toString().length ? icon.asset : icon.assets[icon.symbol] ? "../assets/figma/redesign-" + icon.assets[icon.symbol] + ".svg" : ""
+        width: icon.intrinsicSize.width >= 0 ? icon.intrinsicSize.width : icon.width
+        height: icon.intrinsicSize.height >= 0 ? icon.intrinsicSize.height : icon.height
+        source: {
+            if (icon.asset.toString().length > 0)
+                return icon.asset
+            if (icon.symbol === "models")
+                return "../assets/figma/icon-models.svg"
+            if (icon.symbol === "keyboard")
+                return "../assets/figma/icon-keyboard.svg"
+            const name = icon.assets[icon.symbol]
+            return name ? "../assets/figma/redesign-" + name + ".svg" : ""
+        }
         rotation: icon.assetRotation
+        fillMode: Image.PreserveAspectFit
         smooth: true
     }
 }

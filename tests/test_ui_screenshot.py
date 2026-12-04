@@ -32,9 +32,8 @@ def test_screenshot_system_action_and_directory_settings(mapping_ui, tmp_path, m
     shots.mkdir(parents=True, exist_ok=True)
     assert root.grabWindow().save(str(shots / f'screenshot-binding-{size[0]}.png'))
 
-    QMetaObject.invokeMethod(root, 'showSettings', Q_ARG('QVariant', 6))
+    root.openCategory('records', 'files')
     QTest.qWait(180)
-    click(root, 'preferencesNav1')
     flick = find(root, 'runtimeSettingsScroll').property('contentItem')
     row = find(root, 'screenshotDirectoryRow')
     offset = row.mapToItem(flick, QPointF()).y() - 20

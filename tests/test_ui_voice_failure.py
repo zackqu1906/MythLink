@@ -8,7 +8,7 @@ from PySide6.QtTest import QTest
 
 from test_inline_ui import inline_ui
 from test_ui_service_settings import (
-    choose_model, click, edit_provider, item, open_category, save_provider, set_provider_field,
+    choose_model, click, edit_provider, item, save_provider, set_provider_field,
 )
 
 
@@ -36,19 +36,18 @@ def test_first_voice_use_opens_settings_and_prepares_only_after_confirmation(inl
     else:
         QMetaObject.invokeMethod(root.findChild(QObject, "voiceRecognitionButton"), "click")
     QTest.qWait(100)
-    assert dialog.property("visible") and dialog.property("selectedCategory") == "audio"
-    assert item(root, "speechModelPicker").property("visible") and item(root, "speechModelPicker").property("enabled")
-    assert item(root, "enableVoiceFromAudioSettingsButton").property("visible")
+    assert dialog.property("visible") and root.property("settingsCategory") == "models"
     assert not c._retry_voice_event.is_set() and not c.recognitionEnabled
     assert not c._settings.contains("asr/configuredBackend")
 
-    choose_model(root, "speechModelPicker", "manage")
-    assert dialog.property("selectedCategory") == "advanced"
     edit_provider(root, "asr", "volcengine")
     assert item(root, "modelProviderField_apiKey").property("text") == ""
     set_provider_field(root, "apiKey", "expired-test-key")
     save_provider(root)
-    open_category(root, "settingsAudioEntry")
+    root.openCategory("voice", "capture")
+    assert root.property("settingsSubsection") == "audio"
+    assert item(root, "speechModelPicker").property("visible") and item(root, "speechModelPicker").property("enabled")
+    assert item(root, "enableVoiceFromAudioSettingsButton").property("visible")
     choose_model(root, "speechModelPicker", "volcengine:seedasr-streaming")
     assert c.asrBackend == "volcengine" and not c._retry_voice_event.is_set()
     assert c._settings.value("modelSelection/speech") == "volcengine:seedasr-streaming"
@@ -68,7 +67,7 @@ def test_first_voice_use_opens_settings_and_prepares_only_after_confirmation(inl
     set_provider_field(root, "apiKey", "new-test-key")
     save_provider(root)
     assert c.asrApiKey == "new-test-key"
-    open_category(root, "settingsAudioEntry")
+    root.openCategory("voice", "capture")
 
     c.startRecognition(remember=False)
     assert not c._retry_voice_event.is_set()  # Preference restore never spins retries.

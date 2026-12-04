@@ -100,12 +100,12 @@
       host.style.whiteSpace = '';
       host.innerHTML = DOMPurify.sanitize(marked.parse(source), {
         USE_PROFILES:{html:true}, FORBID_TAGS:['script','style','iframe','object','embed','form','button','textarea','video','audio'],
-        FORBID_ATTR:['style','srcset','src','href','id','name'], ALLOW_DATA_ATTR:true
+        FORBID_ATTR:['style','srcset','src','href','id','name','title'], ALLOW_DATA_ATTR:true
       });
       for (const a of host.querySelectorAll('a[data-target]')) {
         const url = safeTarget(decodeURIComponent(a.dataset.target));
         if (!url) { a.replaceWith(document.createTextNode(a.textContent)); continue; }
-        a.href = url; a.title = url; a.rel = 'noreferrer noopener';
+        a.href = url; a.rel = 'noreferrer noopener';
         a.onclick = event => {
           event.preventDefault();
           if (url.startsWith('#')) document.getElementById(url.slice(1))?.scrollIntoView();

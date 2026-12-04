@@ -30,7 +30,7 @@ FigmaDialog {
                 objectName: "gestureHistoryExportButton"
                 text: "筛选应用并导出"
                 enabled: !dialog.controller.gestureHistory.busy
-                onClicked: dialog.controller.gestureHistory.export()
+                onClicked: { dialog.close(); dialog.controller.gestureHistory.export() }
             }
         }
         UiNotice { Layout.fillWidth: true; text: dialog.controller.gestureHistory.message; warning: dialog.controller.gestureHistory.error }

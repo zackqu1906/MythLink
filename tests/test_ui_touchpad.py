@@ -222,8 +222,15 @@ def test_raw2_feature_switches_are_live_persisted_and_visible(inline_ui, tmp_pat
     QMetaObject.invokeMethod(slider, 'moved')
     assert tp.gain == 2. and configured[-1]['gain'] == 2.
     assert c._settings.value('touchpad/gain', type=float) == 2.
-    tp.scrollGain = 1.75
-    assert configured[-1]['scroll_gain'] == 1.75
+    tp.scroll = True
+    scroll_slider = root.findChild(QObject, 'touchpadScrollGainSlider')
+    assert scroll_slider.property('enabled') and tp.scrollGain == 1.
+    assert (scroll_slider.property('from'), scroll_slider.property('to')) == (0.10, 5.0)
+    for value in (0.10, 1.75, 5.0):
+        scroll_slider.setProperty('value', value)
+        QMetaObject.invokeMethod(scroll_slider, 'moved')
+        assert tp.scrollGain == configured[-1]['scroll_gain'] == value
+        assert c._settings.value('touchpad/scrollGain', type=float) == value
     viewport = root.findChild(QObject, 'touchpadViewport')
     viewport.setProperty('contentY', max(0, viewport.property('contentHeight')-viewport.height()))
     QTest.qWait(100)
@@ -237,7 +244,7 @@ def test_raw2_feature_switches_are_live_persisted_and_visible(inline_ui, tmp_pat
     assert root.grabWindow().save(str(shots/f'raw2-pointer-settings-{size[0]}.png'))
     reloaded = TouchpadController(c, output_factory=Output)
     assert all(getattr(reloaded, key) == getattr(tp, key) for _, key in controls)
-    assert reloaded.scrollGain == 1.75
+    assert reloaded.scrollGain == 5.0
     assert reloaded.gain == 2.
     assert reloaded.dwellMs == 450
     reloaded.close()

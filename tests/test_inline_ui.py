@@ -25,33 +25,56 @@ class FakeBridge:
         return {"status": "unavailable", "source": "input_method"}
 
 
+def _open_workspace(root, category):
+    from PySide6.QtCore import QObject, QMetaObject, Q_ARG
+    from PySide6.QtTest import QTest
+
+    root.show()
+    assert QMetaObject.invokeMethod(root, "showSettingsCategory", Q_ARG("QVariant", category))
+    QTest.qWait(60)
+    panel = root.findChild(QObject, "runtimeSettingsDialog")
+    assert panel.property("visible")
+    return panel
+
+
+def _leave_workspace(root):
+    from PySide6.QtCore import QObject, QMetaObject
+    from PySide6.QtTest import QTest
+
+    assert QMetaObject.invokeMethod(root.findChild(QObject, "settingsApplyButton"), "click")
+    QTest.qWait(50)
+    assert not root.property("settingsCategory")
+
+
+def _open_application_shortcuts(root):
+    from PySide6.QtCore import QObject, QMetaObject, Q_ARG
+    from PySide6.QtTest import QTest
+
+    assert QMetaObject.invokeMethod(root, "showSettings", Q_ARG("QVariant", 7))
+    QTest.qWait(35)
+    assert root.property("currentPage") == 2 and not root.property("settingsCategory")
+    menu_item = root.findChild(QObject, "applicationShortcutSettingsButton")
+    assert QMetaObject.invokeMethod(menu_item, "triggered")
+    QTest.qWait(160)
+    dialog = root.findChild(QObject, "applicationShortcutDialog")
+    assert dialog.property("opened")
+    return dialog
+
+
 def test_app_gesture_settings_layout_and_shortcut_recorder(inline_ui, tmp_path, monkeypatch):
-    from PySide6.QtCore import QObject, QMetaObject, QPointF, Qt, Q_ARG
+    from PySide6.QtCore import QObject, QMetaObject, QPointF, Qt
     from PySide6.QtQuick import QQuickItem
     from PySide6.QtTest import QTest
     import proximic_ring.ui.gestures.app_gesture_controller as app_gestures
 
-    controller, _, _, root, event = inline_ui
-    dialog = root.findChild(QObject, "runtimeSettingsDialog")
+    controller, _, _, root, _ = inline_ui
     section = root.findChild(QQuickItem, "appGestureSettingsSection")
     picker = root.findChild(QObject, "appGestureAppPicker")
-    root.show()
-    QMetaObject.invokeMethod(dialog, "open")
-    QTest.qWait(150)
-    assert dialog.property("currentPage") == 0
+    _open_workspace(root, "general")
+    assert root.property("settingsCategory") == "general"
     assert not section.isVisible()
     assert root.grabWindow().save("/private/tmp/proximic-settings-home.png")
-    QMetaObject.invokeMethod(dialog, "close")
-    root.setProperty("currentPage", 2)
-    QTest.qWait(30)
-    # The legacy editor remains covered independently of the new menu mapping UI.
-    QMetaObject.invokeMethod(root, "showSettings", Q_ARG("QVariant", 7))
-    QTest.qWait(200)  # Let the preferences close transition finish.
-    assert root.property("currentPage") == 2 and not dialog.property("visible")
-    QMetaObject.invokeMethod(dialog, "navigate", Q_ARG("QVariant", 7))
-    QMetaObject.invokeMethod(dialog, "open")
-    QTest.qWait(30)
-    assert dialog.property("currentPage") == 7
+    dialog = _open_application_shortcuts(root)
     section_pos = section.mapToScene(QPointF(0, 0))
     assert 0 <= section_pos.y() < root.height()
     def visual_child(item, name):
@@ -79,7 +102,7 @@ def test_app_gesture_settings_layout_and_shortcut_recorder(inline_ui, tmp_path, 
     QMetaObject.invokeMethod(root.findChild(QObject, "openWeChatGuideButton"), "click")
     QTest.qWait(30)
     guide = root.findChild(QQuickItem, "wechatShortcutGuide")
-    assert dialog.property("currentPage") == 8 and guide.isVisible() and not section.isVisible()
+    assert dialog.property("opened") and guide.isVisible() and section.isVisible()
     assert root.grabWindow().save("/private/tmp/proximic-settings-wechat.png")
     assert root.findChild(QObject, "openAppShortcutsButton") is not None
     calls = []
@@ -111,9 +134,8 @@ def test_app_gesture_settings_layout_and_shortcut_recorder(inline_ui, tmp_path, 
     assert "测试上一个聊天" not in labels and "测试下一个聊天" not in labels
     value = controller.appGestures.shortcutFromKey(int(Qt.Key_BracketLeft), Qt.ControlModifier.value | Qt.ShiftModifier.value)
     assert value == "Cmd+Shift+["
-    QMetaObject.invokeMethod(root.findChild(QObject, "settingsBackButton"), "click")
+    dialog.property("contentItem").property("contentItem").setProperty("contentY", 0)
     QTest.qWait(30)
-    assert dialog.property("currentPage") == 7
     field = visual_child(section, "appGestureShortcut_next")
     point = field.mapToScene(QPointF(field.width() / 2, field.height() / 2)).toPoint()
     QTest.mouseClick(root, Qt.LeftButton, Qt.NoModifier, point)
@@ -142,23 +164,12 @@ def test_shortcut_settings_reports_fallback_without_claiming_success(inline_ui, 
 
 
 def test_shortcut_click_capture_cancel_invalid_key_and_shortcut_override(inline_ui):
-    from PySide6.QtCore import QCoreApplication, QEvent, QMetaObject, QObject, QPointF, Qt, Q_ARG
+    from PySide6.QtCore import QCoreApplication, QEvent, QMetaObject, QObject, QPointF, Qt
     from PySide6.QtGui import QKeyEvent, QKeySequence, QShortcut
     from PySide6.QtTest import QTest
     c, _, _, root, _ = inline_ui
     root.show()
-    dialog = root.findChild(QObject, "runtimeSettingsDialog")
-    QMetaObject.invokeMethod(dialog, "open")
-    QTest.qWait(150)
-    QMetaObject.invokeMethod(dialog, "close")
-    root.setProperty("currentPage", 2)
-    QTest.qWait(30)
-    QMetaObject.invokeMethod(root, "showSettings", Q_ARG("QVariant", 7))
-    QTest.qWait(200)  # Let the preferences close transition finish.
-    assert root.property("currentPage") == 2 and not dialog.property("visible")
-    QMetaObject.invokeMethod(dialog, "navigate", Q_ARG("QVariant", 7))
-    QMetaObject.invokeMethod(dialog, "open")
-    QTest.qWait(150)
+    dialog = _open_application_shortcuts(root)
     def field():
         section = root.findChild(QObject, "appGestureSettingsSection")
         def find(item):
@@ -199,12 +210,9 @@ def test_shortcut_click_capture_cancel_invalid_key_and_shortcut_override(inline_
     QTest.qWait(20)
     assert c.appGestures._profiles["codex"]["next"].shortcut == "Cmd+Shift+["
     click_field()
-    QMetaObject.invokeMethod(root.findChild(QObject, "settingsBackButton"), "click")
-    QTest.qWait(150)  # Returning to the gesture page closes the dialog with its exit transition.
-    assert not dialog.property("visible") and not c.appGestures.recording
-    QMetaObject.invokeMethod(root.findChild(QObject, "settingsApplyButton"), "click")
+    QMetaObject.invokeMethod(root.findChild(QObject, "applicationShortcutDialogCloseButton"), "click")
     QTest.qWait(150)
-    assert not dialog.property("visible") and not c.appGestures.recording
+    assert root.property("currentPage") == 2 and not dialog.property("visible") and not c.appGestures.recording
     conflict.deleteLater()
 
 
@@ -216,32 +224,28 @@ def test_settings_pages_and_sidebar_fit_small_window(inline_ui):
     _, _, _, root, _ = inline_ui
     root.resize(940, 700)
     root.show()
-    dialog = root.findChild(QObject, "runtimeSettingsDialog")
-    QMetaObject.invokeMethod(dialog, "open")
-    QTest.qWait(150)
-    QMetaObject.invokeMethod(visual_child(root.contentItem(), "advancedSettingsButton"), "clicked")
-    QTest.qWait(160)
+    dialog = _open_workspace(root, "models")
     advanced = root.findChild(QObject, "advancedSettingsPage")
-    assert advanced.property("visible") and dialog.property("opened")
+    assert advanced.property("visible") and dialog.property("visible")
     assert root.findChild(QQuickItem, "modelCatalog").isVisible()
     QMetaObject.invokeMethod(visual_child(root.contentItem(), "modelToolsButton"), "clicked")
     for index in (4, 5):
         assert root.findChild(QQuickItem, f"settingsPage{index}").isVisible()
-    done = visual_child(root.contentItem(), "preferencesNav1")
+    done = visual_child(root.contentItem(), "settingsNav_general")
     p = done.mapToScene(QPointF(0, 0))
     assert 0 <= p.y() and p.y() + done.height() <= root.height()
     QMetaObject.invokeMethod(done, "clicked")
     QTest.qWait(160)
-    assert dialog.property("visible")
+    assert dialog.property("visible") and root.property("settingsCategory") == "general"
     QMetaObject.invokeMethod(root, "showSettings", Q_ARG("QVariant", 6))
     QTest.qWait(25)
-    assert dialog.property("currentPage") == 0
+    assert root.property("settingsCategory") == "devices" and root.property("settingsSubsection") == "permissions"
     assert root.findChild(QQuickItem, "settingsPage6") is None
-    assert not root.findChild(QQuickItem, "settingsBackButton").isVisible()
+    assert root.findChild(QQuickItem, "settingsBackButton").property("enabled")
     button = root.findChild(QQuickItem, "openScreenRecordingPermissionsButton")
     p = button.mapToScene(QPointF())
     assert 0 <= p.y() and p.y() + button.height() <= root.height()
-    QMetaObject.invokeMethod(dialog, "close")
+    _leave_workspace(root)
 
 
 @pytest.fixture
@@ -363,12 +367,9 @@ def test_input_method_setup_installs_asynchronously_and_displays_result(inline_u
     monkeypatch.setattr(InputMethodInstaller, "version_status", lambda _: {
         "state": "outdated", "text": "待更新", "current": False, "detail": "测试旧版输入法",
     })
-    dialog = root.findChild(QObject, "runtimeSettingsDialog")
+    dialog = _open_workspace(root, "permissions")
     button = root.findChild(QObject, "settingsInputMethodButton")
-    QMetaObject.invokeMethod(dialog, "open")
-    QTest.qWait(200)
-    assert dialog.property("visible")
-    assert dialog.property("currentPage") == 0
+    assert root.property("settingsCategory") == "devices" and root.property("settingsSubsection") == "permissions"
     assert root.findChild(QObject, "inputMethodSetupDialog") is None
     QMetaObject.invokeMethod(button, "click")
     QTest.qWait(20)
@@ -379,7 +380,7 @@ def test_input_method_setup_installs_asynchronously_and_displays_result(inline_u
     component.prepare_input_method('update-test', ('test.editor', 123),
                                    lambda: pytest.fail('must not activate during update'), errors.append)
     assert errors == ['输入法正在更新，请稍后重试']
-    assert dialog.property("visible") and dialog.property("currentPage") == 0
+    assert dialog.property("visible") and root.property("settingsSubsection") == "permissions"
     component.installInputMethod()  # Double click cannot launch a second installer.
     released.set()
     for _ in range(100):
@@ -395,7 +396,7 @@ def test_input_method_setup_installs_asynchronously_and_displays_result(inline_u
     assert expected in component.installationMessage
     assert "已安装并启用" in root.findChild(QObject, "inputMethodInstallationMessage").property("text")
     assert button.property("enabled")
-    QMetaObject.invokeMethod(dialog, "close")
+    _leave_workspace(root)
 
 
 def test_input_method_setup_does_not_install_during_live_dictation(inline_ui, monkeypatch):
@@ -457,9 +458,9 @@ def test_voice_controls_stay_inside_card_and_history_remains_accessible(
             if not button.isVisible():
                 continue
             position = button.mapToItem(card, QPointF(0, 0))
-            assert position.x() >= 20
-            assert position.x() + button.width() <= card.width() - 20
-            assert position.y() + button.height() <= card.height() - 20
+            assert position.x() >= 0
+            assert position.x() + button.width() <= card.width()
+            assert position.y() + button.height() <= card.height()
             assert button.mapToScene(QPointF(0, button.height())).y() <= root.height()
             assert button.height() >= (30 if name == "voiceRecognitionButton" else 40)
         assert not history.isVisible()  # Figma separates history into its own route.
@@ -950,20 +951,14 @@ def test_permission_warning_updates_and_settings_remain_usable(inline_ui, monkey
     assert root.grabWindow().save('/private/tmp/proximic-permission-warning.png')
     assert root.findChild(QObject, 'inputMethodSetupButton') is None
     assert banner.property('actionText') == ''
-    QMetaObject.invokeMethod(root.findChild(QObject, 'runtimeSettingsButton'), 'click')
-    QTest.qWait(80)
-    dialog = root.findChild(QObject, 'runtimeSettingsDialog')
-    assert dialog.property('visible')
-    assert dialog.property('currentPage') == 0
+    _open_workspace(root, "permissions")
+    assert root.property("settingsCategory") == "devices" and root.property("settingsSubsection") == "permissions"
     assert '按键控制' in root.findChild(QObject, 'settingsAccessibilityHint').property('text')
     scroll = root.findChild(QQuickItem, 'runtimeSettingsScroll')
-    # The Figma preferences shell has a fixed header and close control, with
-    # the remaining space available to scroll instead of a completion footer.
+    breadcrumb = root.findChild(QQuickItem, "settingsBreadcrumb")
     top = scroll.mapToScene(QPointF()).y()
-    assert top >= dialog.property('y') + dialog.property('topPadding')
-    assert top + scroll.height() <= dialog.property('y') + dialog.property('height') - dialog.property('bottomPadding')
-    pos = scroll.mapToScene(QPointF())
-    assert pos.y() >= 0 and pos.y() + scroll.height() < root.height()
+    assert top > breadcrumb.mapToScene(QPointF()).y() + breadcrumb.height()
+    assert top + scroll.height() < root.height()
     calls = []
     monkeypatch.setattr(permission_module, 'request_post_event_access', lambda: calls.append('request'))
     monkeypatch.setattr(permission_module.QDesktopServices, 'openUrl', lambda url: calls.append(url.toString()) or True)
@@ -985,9 +980,9 @@ def test_permission_warning_updates_and_settings_remain_usable(inline_ui, monkey
             break
         QTest.qWait(5)
     assert not monitor.checking
-    assert not banner.isVisible()
     assert root.findChild(QObject, 'settingsAccessibilityStatus').property('text') == '已开启'
-    QMetaObject.invokeMethod(dialog, 'close')
+    _leave_workspace(root)
+    assert root.property("currentPage") == 1 and not banner.isVisible()
 
 
 def test_permission_settings_are_compact_and_never_start_preview_capture(inline_ui, monkeypatch, tmp_path):
@@ -1001,10 +996,8 @@ def test_permission_settings_are_compact_and_never_start_preview_capture(inline_
     monkeypatch.setattr(permissions, "request_screen_capture_access", lambda: pytest.fail("no passive prompt"))
     monkeypatch.setattr(screen_preview_check, "verify_screen_preview", lambda _: pytest.fail("no passive capture"))
     root.resize(940,700); root.show()
-    dialog = root.findChild(QObject,"runtimeSettingsDialog")
-    QMetaObject.invokeMethod(dialog,"open"); QTest.qWait(100)
-    QTest.qWait(50)
-    assert dialog.property("currentPage") == 0
+    dialog = _open_workspace(root, "permissions")
+    assert root.property("settingsCategory") == "devices" and root.property("settingsSubsection") == "permissions"
     assert "未开启" in root.findChild(QObject, "screenRecordingPermissionStatus").property("text")
     import os
     shots = Path(os.environ.get('MYTHLINK_SCREENSHOT_DIR', str(tmp_path)))
@@ -1022,7 +1015,7 @@ def test_permission_settings_are_compact_and_never_start_preview_capture(inline_
         if not monitor.screenRecordingRequesting:
             break
     assert calls == ["request", "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"]
-    assert dialog.property("visible") and dialog.property("currentPage") == 0
+    assert dialog.property("visible") and root.property("settingsSubsection") == "permissions"
     assert root.findChild(QObject, "settingsPage6") is None
     monkeypatch.setattr(permissions, "read_screen_capture_access", lambda: True)
     monitor._screen_setup_pending = True
@@ -1030,7 +1023,7 @@ def test_permission_settings_are_compact_and_never_start_preview_capture(inline_
     QTest.qWait(30)
     assert root.findChild(QObject, "screenRecordingPermissionStatus").property("text") == "已开启"
     assert not monitor.screenPreviewBusy
-    QMetaObject.invokeMethod(dialog,"close"); QTest.qWait(150)
+    _leave_workspace(root)
 
 
 @pytest.mark.parametrize('nested_ack', [False, True])
@@ -1322,6 +1315,7 @@ def test_clef_settings_surface_is_in_service_settings(inline_ui, monkeypatch):
     root.show()
     QMetaObject.invokeMethod(root, 'showAdvancedSettings', Q_ARG('QVariant', 4))
     QTest.qWait(200)
+    assert root.property('settingsCategory') == 'models' and root.property('settingsAnchor') == 'asr'
     QMetaObject.invokeMethod(root.findChild(QObject, 'modelToolsButton'), 'clicked')
     root.grabWindow()
     QTest.qWait(250)

@@ -5,7 +5,7 @@ from PySide6.QtQml import QQmlExpression, QQmlEngine
 from PySide6.QtTest import QTest
 
 from test_inline_ui import inline_ui
-from test_ui_service_settings import open_page, item
+from test_ui_service_settings import item
 from test_ui_shell import visual_child
 from test_ui_gesture_hand import find
 from test_voice_tutorial import start_lesson, begin_sentence
@@ -17,24 +17,28 @@ GESTURES = ["tap", "double-tap", "index-pinch", "double-index-pinch",
 
 
 @pytest.mark.parametrize("size", [(1200, 780), (940, 700)])
-def test_advanced_settings_matches_preferences_and_sidebar_commits_current_edit(inline_ui, size):
+def test_model_catalog_keeps_saved_asr_credentials_after_sidebar_navigation(inline_ui, size):
     controller, _, _, root, _ = inline_ui
     root.resize(*size)
     controller.asrBackend = "volcengine"
-    open_page(root, 4)
+    root.show()
+    root.openCategory("models", "")
+    QTest.qWait(150)
     advanced, preferences = item(root, "advancedSettingsPage"), item(root, "runtimeSettingsDialog")
-    assert advanced.property("visible") and preferences.property("opened")
-    field = item(root, "asrApiKeyField")
+    assert advanced.isVisible() and preferences.isVisible()
+    item(root, "modelProviderCard_asr_volcengine").click()
+    field = item(root, "modelProviderField_apiKey")
     field.forceActiveFocus(Qt.OtherFocusReason)
     field.setProperty("text", "test-only-sidebar-save")
-    account = visual_child(preferences.property("background"), "preferencesNav0")
+    item(root, "modelProviderSaveButton").click()
+    account = item(root, "settingsNav_account")
     position = account.mapToScene(QPointF(account.width() / 2, account.height() / 2)).toPoint()
     QTest.mouseClick(root, Qt.LeftButton, Qt.NoModifier, position)
     QTest.qWait(220)
     assert not advanced.property("visible")
-    assert preferences.property("visible") and preferences.property("section") == 0
+    assert preferences.isVisible() and root.property("settingsCategory") == "account"
     assert controller.asrApiKey == "test-only-sidebar-save"
-    QMetaObject.invokeMethod(preferences, "close")
+    root.openWork(root.property("currentPage"))
 
 
 @pytest.mark.parametrize("size", [(1200, 780), (940, 700)])

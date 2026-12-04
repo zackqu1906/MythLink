@@ -9,6 +9,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 from ...text_processing.context_preparation import resolve_model_context
 from ...text_processing.llm import OpenAICompatibleTextProcessor
+from ...text_processing.prompts import polish_vocabulary_payload
 
 
 @dataclass
@@ -150,6 +151,7 @@ class DictationPreviewController(QObject):
             else:
                 model_start = perf_counter()
                 candidates = self.owner._hotwords.store.polish_candidates(job.raw)
+                self._record(job, personal_vocabulary=polish_vocabulary_payload(candidates))
                 output = self._processor.suggest_dictation(settings, job.raw, prefix, context, candidates)
                 result = dict(generation="completed", output=output)
         except Exception as exc:

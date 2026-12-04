@@ -202,10 +202,10 @@ def test_qml_button_tracks_selected_action_and_preserves_regular_execution(hud):
         button = overlay.window.rootObject().findChild(QObject, "historyRecommendationExecute")
         assert button.property("text") == "回到任务"
         tip = overlay.window.rootObject().findChild(QObject, "historyRecommendationThreadTooltip")
-        assert tip.property("text") == TITLE
+        assert tip is None
         controller.step(1)
         assert button.property("text") == "交给 Agent"
-        assert controller.threadTitle == "" and tip.property("text") == ""
+        assert controller.threadTitle == ""
         plan = controller.plan
         button.clicked.emit()
         assert len(agent.commands) == 1 and plan in agent.commands[0]["text"]

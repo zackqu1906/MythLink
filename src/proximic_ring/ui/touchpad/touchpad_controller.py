@@ -98,7 +98,7 @@ class TouchpadController(QObject):
         self._dwell_ms = round(self._number('dwellMs', 400, 300, 600))
         self._right_click = owner._settings.value("touchpad/rightClick", True, type=bool)
         self._scroll = owner._settings.value("touchpad/scroll", True, type=bool)
-        self._scroll_gain = self._number('scrollGain', 1., .25, 3.)
+        self._scroll_gain = self._number('scrollGain', 1., self.scrollGainMin, self.scrollGainMax)
         self._invert_scroll = owner._settings.value("touchpad/invertScroll", False, type=bool)
         self._horizontal_swipe = owner._settings.value("touchpad/horizontalSwipe", True, type=bool)
         self._invert_y = owner._settings.value("touchpad/invertY", False, type=bool)
@@ -891,12 +891,18 @@ class TouchpadController(QObject):
     @scroll.setter
     def scroll(self, value): self._set_pointer_feature('_scroll', 'scroll', bool(value))
 
+    @Property(float, constant=True)
+    def scrollGainMin(self): return 0.10
+
+    @Property(float, constant=True)
+    def scrollGainMax(self): return 5.0
+
     @Property(float, notify=changed)
     def scrollGain(self): return self._scroll_gain
 
     @scrollGain.setter
     def scrollGain(self, value):
-        if math.isfinite(value) and .25 <= value <= 3:
+        if self.scrollGainMin <= value <= self.scrollGainMax:
             self._set_pointer_feature('_scroll_gain', 'scrollGain', round(value, 2))
 
     @Property(bool, notify=changed)

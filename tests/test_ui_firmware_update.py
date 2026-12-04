@@ -128,24 +128,22 @@ def test_release_timeout_never_uploads(updater):
 
 
 def test_real_qml_settings_entry_and_locked_actions(inline_ui, monkeypatch, tmp_path):
-    from PySide6.QtCore import QMetaObject
-    from test_ui_preferences import click_preference, preference_control, preference_visible
+    from test_ui_service_settings import click, item
+
     c, _, _, root, _ = inline_ui
     root.resize(1100, 780)
     root.show()
-    # Exercise the composed settings page via its existing dialog.
-    dialog = root.findChild(QObject, 'runtimeSettingsDialog')
-    assert dialog is not None
-    QMetaObject.invokeMethod(dialog, 'open')
-    QTest.qWait(200)
-    click_preference(root, 'settingsPermissionsEntry', preference_control(root, 'preferencesSidebarScroll'))
+    root.openCategory('general', '')
     QTest.qWait(50)
-    assert dialog.property('selectedCategory') == 'devices'
-    if preference_visible(root, 'settingsFirmwareEntry'):
-        click_preference(root, 'settingsFirmwareEntry')
+    click(root, 'settingsNav_devices')
+    QTest.qWait(50)
+    assert root.property('settingsCategory') == 'devices'
+    if root.property('settingsSubsection') != 'firmware':
+        click(root, 'settingsFirmwareEntry')
     QTest.qWait(200)
-    assert dialog.property('selectedCategory') == 'devices'
-    assert preference_control(root, 'settingsPage0').property('expandedSection') == 'firmware'
+    assert item(root, 'runtimeSettingsDialog').property('visible')
+    assert root.property('settingsCategory') == 'devices'
+    assert root.property('settingsSubsection') == 'firmware'
     assert root.findChild(QObject, 'startFirmwareUpdateButton').property('visible')
     assert root.findChild(QObject, 'bundledFirmwareVersion').property('text') == c.firmwareUpdate.bundledVersion
     assert not root.findChild(QObject, 'startFirmwareUpdateButton').property('enabled')

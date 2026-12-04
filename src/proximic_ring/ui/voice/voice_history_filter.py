@@ -1,8 +1,22 @@
 """Presentation-only search and filters over the live history projection."""
 from datetime import datetime, timedelta
 
-from PySide6.QtCore import Property, QSortFilterProxyModel, Signal, Slot, QTimer, Qt
+from PySide6.QtCore import QObject, Property, QSortFilterProxyModel, Signal, Slot, QTimer, Qt
 from ..desktop.application_identity import application_presentation
+
+
+class _RecentHistoryMatches(QSortFilterProxyModel):
+    """Expose the first 200 rows of the already filtered, newest-first history."""
+
+    def __init__(self, matches):
+        super().__init__(matches)
+        self.setSourceModel(matches)
+        # An insertion or removal can shift an existing match across the cutoff.
+        for signal in (matches.rowsInserted, matches.rowsRemoved, matches.rowsMoved):
+            signal.connect(self.invalidate)
+
+    def filterAcceptsRow(self, row, parent):
+        return row < 200
 
 
 class VoiceHistoryFilter(QSortFilterProxyModel):
@@ -30,6 +44,7 @@ class VoiceHistoryFilter(QSortFilterProxyModel):
         self._terms = []
         self.setFilterRole(self.ENTRY_ROLE)
         self.setSourceModel(source)
+        self._visible_matches = _RecentHistoryMatches(self)
         self.rowsInserted.connect(self.countChanged)
         self.rowsRemoved.connect(self.countChanged)
         self.modelReset.connect(self.countChanged)
@@ -133,8 +148,9 @@ class VoiceHistoryFilter(QSortFilterProxyModel):
         if self._application != 'all':
             names.add('' if self._application == '__unknown__' else self._application)
         options = [{'value': 'all', 'label': '全部应用'}]
-        options += [{'value': name or '__unknown__', 'label': application_presentation(name)['name']}
-                    for name in sorted(names, key=str.casefold)]
+        for name in sorted(names, key=str.casefold):
+            app = application_presentation(name)
+            options.append(dict(value=name or '__unknown__', label=app['name'], bundle=app['bundle'], path=app['path']))
         if options != self._applications:
             self._applications = options
             self.applicationsChanged.emit()
@@ -151,6 +167,10 @@ class VoiceHistoryFilter(QSortFilterProxyModel):
     @Property(int, notify=countChanged)
     def count(self):
         return self.rowCount()
+
+    @Property(QObject, constant=True)
+    def visibleMatches(self):
+        return self._visible_matches
 
     def filterAcceptsRow(self, row, parent):
         source = self.sourceModel()

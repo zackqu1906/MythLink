@@ -1433,6 +1433,7 @@ final class ProxiMicInputController: IMKInputController {
                 return
             }
             rejectedBeginID = nil
+            let previousDictation = session?.dictationForNextPolish(sourceUtteranceID: undoSourceUtteranceID)
             invalidate("开始了新一句", preservingUndo: true)
             guard ownsBegin() else { return }
             lastLifecycleEvent = "begin"
@@ -1446,6 +1447,9 @@ final class ProxiMicInputController: IMKInputController {
                 }
                 next.automaticMode = message["automatic_mode"] as? Bool ?? false
                 next.routedEditMode = !next.automaticMode && (message["routed_edit_mode"] as? Bool ?? false)
+                if !next.automaticMode, previousDictation?.selection == next.original.selection {
+                    next.previousDictation = previousDictation
+                }
                 guard ownsBegin() else { return }
                 if !next.systemUndoTrial, session == nil, undoHistory.enabled, let saved = service.suspendedInput,
                    saved.token == token, saved.history != nil, saved.application == activationApplication,
@@ -1455,6 +1459,9 @@ final class ProxiMicInputController: IMKInputController {
                     guard ownsBegin() else { return }
                     if verified, service.suspendedInput?.token == token, let history = service.suspendedInput?.history {
                         undoHistory.restore(history)
+                        if !next.automaticMode, saved.session.nextPolishRecord?.selection == next.original.selection {
+                            next.previousDictation = saved.session.nextPolishRecord
+                        }
                     }
                 }
                 // Release the snapshot's shared array before BEGIN appends to potentially long history.
@@ -1585,7 +1592,23 @@ final class ProxiMicInputController: IMKInputController {
                 self.reportSuggestionWrite()
             case "polish":
                 if !IMEService.shared.automaticPolish {
-                    session.polish(restoringRawOnUndo: message["restore_raw_on_undo"] as? Bool ?? true)
+                    let restoreRaw = message["restore_raw_on_undo"] as? Bool ?? true
+                    if restoreRaw && session.canPolishPrevious {
+                        guard let record = session.verifiedPreviousDictation(), self.session === session,
+                              activated, ownsActivation, self.adapter === adapter else { return }
+                        if !session.systemUndoTrial { undoHistory.removeArchived(record) }
+                        let restored = CompositionSession(client: adapter, undo: record, utteranceID: utteranceID,
+                                                          sequence: sequence, revision: session.revision)
+                        restored.systemUndoTrial = session.systemUndoTrial
+                        restored.hostUndoTag = session.hostUndoTag
+                        undoSourceUtteranceID = record.sourceUtteranceID
+                        self.session = restored
+                        lastContext = restored.original
+                        wire(restored)
+                        restored.polish(restoringRawOnUndo: true)
+                    } else {
+                        session.polish(restoringRawOnUndo: restoreRaw)
+                    }
                 }
             case "polish_result":
                 if let revision = message["revision"] as? Int {
@@ -1649,7 +1672,7 @@ final class ProxiMicInputController: IMKInputController {
             defer { isWriting = false }
             let restorable = current.phase != .undone || undoHistory.count > 0 || undoHistory.redoCount > 0
             if restorable {
-                let saved = try current.suspension()
+                let saved = try current.suspension(sourceUtteranceID: undoSourceUtteranceID)
                 guard owns() else { throw CompositionError.interrupted("输入会话已变化，未切回输入法") }
                 IMEService.shared.suspendedInput = IMEService.SuspendedInput(token: token,
                     application: activationApplication, client: adapter.client, session: saved,
@@ -2166,6 +2189,8 @@ final class ProxiMicInputController: IMKInputController {
                                     "application": application,
                                     "revision": session?.revision ?? 0, "edit_requested": session?.editRequested ?? false,
                                     "can_polish": session?.canPolish ?? false, "polished": session?.polished ?? false,
+                                    "can_polish_previous": session?.canPolishPrevious ?? false,
+                                    "previous_polish_utterance_id": session?.previousDictation?.sourceUtteranceID ?? "",
                                     "polish_restore_available": session?.canRestorePolish ?? false,
                                     "raw": session?.raw ?? "", "error": session?.error ?? (targetError ?? lastError),
                                     "lifecycle_event": lastLifecycleEvent, "has_composition": session?.hasComposition ?? false,

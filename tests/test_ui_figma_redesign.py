@@ -30,7 +30,7 @@ def test_redesigned_routes_preserve_configuration(inline_ui, tmp_path, size):
     event(phase="idle", ready=True)
     seed_history(controller)
     root.resize(*size)
-    root.setProperty("topPadding", 28)  # Native macOS traffic-light safe area.
+    root.setProperty("topPadding", 52)  # macOS unified toolbar safe area.
     root.show()
     QTest.qWait(100)
     settings = {k: controller._settings.value(k) for k in controller._settings.allKeys()}
@@ -38,14 +38,14 @@ def test_redesigned_routes_preserve_configuration(inline_ui, tmp_path, size):
     recognition = controller.recognitionEnabled
     out = Path(os.environ.get("MYTHLINK_SCREENSHOT_DIR", str(tmp_path)))
     out.mkdir(parents=True, exist_ok=True)
-    for index, name in [(0,"homePage"),(1,"mainPageScroll"),(4,"mainPageScroll"),(3,"touchpadPage"),(5,"lockPage"),(9,"personalHotwordSettings")]:
-        click(root, "hotwordNavigationEntry" if index == 9 else f"mainNav{index}")
+    for index, name in [(0,"homePage"),(1,"mainPageScroll"),(4,"mainPageScroll"),(3,"touchpadPage"),(5,"lockPage")]:
+        click(root, f"mainNav{index}")
         QTest.qWait(120)
         assert root.property("currentPage") == index
         page = root.findChild(QObject, name)
         assert page.property("visible")
         pos = page.mapToScene(QPointF())
-        assert pos.x() >= 220
+        assert pos.x() >= root.property("sidebarWidth")
         assert pos.x() + page.width() <= root.width()
         assert pos.y() + page.height() <= root.height()
         assert root.grabWindow().save(str(out / f"page-{index}-{size[0]}.png"))
@@ -59,26 +59,35 @@ def test_redesigned_routes_preserve_configuration(inline_ui, tmp_path, size):
     click(root, "mainNav1")
     for word in ["觅思", "Mythlink", "思源黑体", "语音交互", "OpenTelemetry", "张玮"]:
         controller.hotwords.add(word)
-    click(root, "voiceHotwordLibraryButton")
+    click(root, "voiceSettingsButton")
+    query = root.findChild(QObject, "settingsSearch")
+    query.setProperty("text", "个人热词")
+    query.textEdited.emit()
+    query.accepted.emit()
     QTest.qWait(150)
     assert root.property("currentPage") == root.property("hotwordPage")
-    assert root.findChild(QObject, "personalHotwordSettings").property("visible")
-    assert not root.findChild(QObject, "mainPageScroll").property("visible")
+    assert not root.property("settingsCategory")
+    assert root.findChild(QObject, "personalHotwordSettings").isVisible()
     assert root.grabWindow().save(str(out / f"hotwords-{size[0]}.png"))
+    click(root, "sidebarAccountButton")
     click(root, "runtimeSettingsButton")
     QTest.qWait(150)
+    assert root.property("settingsCategory") == "voice"
     assert root.grabWindow().save(str(out / f"settings-{size[0]}.png"))
-    QMetaObject.invokeMethod(root.findChild(QObject,"runtimeSettingsDialog"), "close")
-    click(root,"mainNav5")
-    click(root,"lockAdvancedButton")
+    click(root, "settingsApplyButton")
+    click(root, "mainNav5")
+    click(root, "lockAdvancedButton")
     QTest.qWait(100)
+    assert root.property("settingsCategory") == "autolock"
     assert root.grabWindow().save(str(out / f"lock-advanced-{size[0]}.png"))
-    QMetaObject.invokeMethod(root.findChild(QObject,"lockAdvancedDialog"),"close")
+    click(root, "settingsApplyButton")
     click(root, "mainNav0")
-    click(root, "accountEntryButton")
+    click(root, "sidebarAccountButton")
+    click(root, "sidebarAccountProfile")
     QTest.qWait(150)
+    assert root.property("settingsCategory") == "account"
     assert root.grabWindow().save(str(out / f"account-{size[0]}.png"))
-    QMetaObject.invokeMethod(root.findChild(QObject, "runtimeSettingsDialog"), "close")
+    click(root, "settingsApplyButton")
     QMetaObject.invokeMethod(root.findChild(QObject, "tutorialPreviewDialog"), "open")
     QTest.qWait(150)
     assert root.grabWindow().save(str(out / f"tutorial-{size[0]}.png"))
@@ -116,11 +125,10 @@ def test_lock_preparation_selects_and_saves_unlock_gesture(inline_ui, tmp_path, 
     root.resize(*size); root.show()
     click(root, "mainNav5"); QTest.qWait(100)
     choice = root.findChild(QObject, "lockUnlockGestureSelect")
-    preparation = root.findChild(QObject, "lockPreparationCard")
+    enable = root.findChild(QObject, "lockPageEnabled")
     assert choice.property("currentValue") == "snap"
     assert choice.property("enabled")  # Can prepare the setting before connecting Ring.
-    point = choice.mapToItem(preparation, QPointF())
-    assert 0 <= point.y() <= preparation.height() - choice.height()
+    assert enable.mapToScene(QPointF(0, enable.height())).y() <= choice.mapToScene(QPointF()).y() < root.height()
     bindings = controller.gestureBindings
     before = {k: controller._settings.value(k) for k in controller._settings.allKeys()}
     # Change through the real combo's keyboard path, including popup activation.
@@ -131,14 +139,14 @@ def test_lock_preparation_selects_and_saves_unlock_gesture(inline_ui, tmp_path, 
     QTest.qWait(30)
     assert choice.property("currentValue") == "tap"
     assert controller.proximity.unlockGesture == "tap"
-    assert root.findChild(QObject, "lockCurrentGesture").property("text") == controller.proximity.unlockGestureLabel
+    assert choice.property("displayText") == controller.proximity.unlockGestureLabel
     assert controller.gestureBindings == bindings
     after = {k: controller._settings.value(k) for k in controller._settings.allKeys()}
     assert after == dict(before, **{"proximity/unlockGesture": "tap"})
     controller.proximity.unlockGesture = "clench"
     QTest.qWait(30)
     assert choice.property("currentValue") == "clench"
-    assert root.findChild(QObject, "lockCurrentGesture").property("text") == "握拳"
+    assert choice.property("displayText") == "握拳"
     controller.proximity.copyLockScreenMessage()
     from PySide6.QtGui import QGuiApplication
     assert "握拳" in QGuiApplication.clipboard().text()
@@ -159,10 +167,8 @@ def test_figma_pointer_focus_and_disabled_states(inline_ui):
     control = root.findChild(QObject, "touchpadInvertSwitch")
     before = controller.touchpad.invertY
     viewport = root.findChild(QObject, "touchpadViewport")
-    target_y = control.mapToItem(viewport, QPointF()).y() + viewport.property("contentY")
-    viewport.setProperty("contentY", max(0, min(target_y - viewport.height() / 2,
-                                              viewport.property("contentHeight") - viewport.height())))
-    QTest.qWait(20)
+    viewport.setProperty("contentY", viewport.property("contentHeight") - viewport.height())
+    QTest.qWait(60)
     position = control.mapToScene(QPointF(control.width()/2, control.height()/2)).toPoint()
     QTest.mouseMove(root, position, 20)
     assert control.property("stateAsset") == "off-hover"
@@ -197,7 +203,7 @@ def test_lock_control_disables_on_manual_disconnect_and_restores_saved_choice(in
 
     def assert_disabled():
         assert not control.property("enabled")
-        assert control.property("opacity") == pytest.approx(0.45)
+        assert control.property("opacity") == pytest.approx(0.5)
         point = control.mapToScene(QPointF(control.width()/2, control.height()/2)).toPoint()
         QTest.mouseClick(root, Qt.LeftButton, Qt.NoModifier, point)
         QTest.qWait(20)
@@ -280,14 +286,26 @@ def test_voice_audio_test_leaves_editor_independent_and_leaving_cancels(inline_u
     editor = root.findChild(QObject, "voiceTrialEditor")
     editor.setProperty("text", "普通文本框")
     before = list(bridge.messages)
+
+    def visible_button_text(name):
+        button = visual_child(root.contentItem(), name)
+        label = next(child for child in button.property("contentItem").childItems()
+                     if child.isVisible() and child.property("text") == button.property("text"))
+        assert button.isVisible() and not label.property("truncated")
+        return label.property("text")
+
+    assert visible_button_text("voiceAudioTestButton") == "测试"
     click(root, "voiceAudioTestButton")
     assert practice.recording
+    assert visible_button_text("voiceAudioTestButton") == "停止"
     assert not editor.property("readOnly")
     practice.consume_audio(np.full(8000, .1, dtype=np.float32))
     click(root, "voiceAudioTestButton")
     QTest.qWait(100)
     assert editor.property("text") == "普通文本框"
     assert practice.audioAvailable and not practice.active
+    assert visible_button_text("voiceAudioTestButton") == "测试"
+    assert visible_button_text("voiceAudioPlaybackButton") == "回放"
     assert bridge.messages == before
     click(root, "mainNav4")
     assert not practice.active and not practice.processing

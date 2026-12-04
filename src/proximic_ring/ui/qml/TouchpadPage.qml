@@ -14,19 +14,18 @@ ScrollView {
     property string section: "stroke"
     readonly property bool writingSection: touchpad.strokeSupported && section === "stroke"
     readonly property bool narrow: availableWidth < 600
-    readonly property real scrollGutter: scrollBar.implicitWidth + 8
     signal homeRequested()
     FigmaTheme { id: theme }
     clip: true
+    rightPadding: scrollBar.implicitWidth
     contentWidth: availableWidth
     contentHeight: viewport.contentHeight
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-    ScrollBar.vertical: ScrollBar {
+    ScrollBar.vertical: SettingsScrollBar {
         id: scrollBar
         objectName: "touchpadScrollBar"
         parent: page
         anchors { top: page.top; right: page.right; bottom: page.bottom }
-        policy: ScrollBar.AsNeeded
     }
     contentItem: Flickable {
         id: viewport
@@ -38,8 +37,7 @@ ScrollView {
         contentHeight: content.implicitHeight + 24
         Column {
             id: content
-            // Leave a gutter so the overlay scrollbar never covers cards or buttons.
-            width: Math.max(0, viewport.width - page.scrollGutter)
+            width: viewport.width
             spacing: 24
             Rectangle {
                 width: parent.width; height: statusContent.implicitHeight + 32
@@ -262,7 +260,8 @@ ScrollView {
                         Slider {
                             objectName: "touchpadScrollGainSlider"
                             Layout.fillWidth: true; Layout.minimumWidth: 0
-                            from: 0.25; to: 3; stepSize: 0.05; value: page.touchpad.scrollGain
+                            from: page.touchpad.scrollGainMin; to: page.touchpad.scrollGainMax
+                            stepSize: 0.05; value: page.touchpad.scrollGain
                             enabled: page.touchpad.raw2Supported && page.touchpad.scroll && !page.touchpad.busy
                             Accessible.name: "滚动速度"; onMoved: page.touchpad.scrollGain = value
                         }

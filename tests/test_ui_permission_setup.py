@@ -101,9 +101,8 @@ def test_regular_input_enhancement_is_live_without_reconnecting(inline_ui, monke
     disconnect_token = c._disconnect_event
     root.resize(*size)
     root.show()
-    QMetaObject.invokeMethod(root, "showSettings", Q_ARG("QVariant", 0))
+    root.openCategory("voice", "capture")
     QTest.qWait(150)
-    QMetaObject.invokeMethod(item(root, "settingsAudioEntry"), "click")
     QTest.qWait(50)
     slider = item(root, "asrGainSlider")
     assert slider.property("visible") and slider.property("enabled")

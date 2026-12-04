@@ -119,7 +119,7 @@ def test_voice_notes_sidebar_opens_todos_memos_and_original_recordings(inline_ui
     assert [child.property("text") for child in (todo_nav, memo_nav, recordings_nav)] == ["待办", "备忘", "录音"]
     assert all(child.property("childRoute") and child.property("visible")
                for child in (todo_nav, memo_nav, recordings_nav))
-    utility = visual_child(root.contentItem(), "sidebarUtilityBar")
+    utility = visual_child(root.contentItem(), "sidebarAccountButton")
     assert todo_nav.mapToScene(QPointF()).y() < memo_nav.mapToScene(QPointF()).y()
     assert memo_nav.mapToScene(QPointF()).y() < recordings_nav.mapToScene(QPointF()).y()
     assert recordings_nav.mapToScene(QPointF(0, recordings_nav.height())).y() <= utility.mapToScene(QPointF()).y()
@@ -146,11 +146,15 @@ def test_voice_notes_sidebar_opens_todos_memos_and_original_recordings(inline_ui
     click(notes_page.findChild(QObject, "voiceNotesModelsButton"))
     preferences = root.findChild(QObject, "runtimeSettingsDialog")
     QTest.qWait(140)
-    assert preferences.property("opened") and preferences.property("selectedCategory") == "audio"
+    assert preferences.isVisible() and root.property("settingsCategory") == "voice"
+    assert root.property("settingsSubsection") == "notes"
     assert visual_child(root.contentItem(), "settingsVoiceNotesEntry").property("checked")
     assert root.findChild(QObject, "voiceNotesSettings").property("visible")
-    QMetaObject.invokeMethod(preferences, "close")
+    root.openWork(6)
     QTest.qWait(140)
+    todo_nav = visual_child(root.contentItem(), "voiceNotesNavTodo")
+    memo_nav = visual_child(root.contentItem(), "voiceNotesNavMemo")
+    recordings_nav = visual_child(root.contentItem(), "voiceNotesNavRecordings")
 
     notes.records = [{
         "id": "ringo:1", "recordedAt": f"{first} 15:00:44", "duration": "0:12",

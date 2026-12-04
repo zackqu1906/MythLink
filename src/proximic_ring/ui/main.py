@@ -143,6 +143,10 @@ def main(argv: list[str] | None = None) -> int:
     if controller.inlineInput._windows:
         from .voice.windows_voice_panel import WindowsVoicePanel
         voice_panel = WindowsVoicePanel(controller.inlineInput, app)
+    from .voice.first_use_guide import FirstUseVoiceGuide
+    from .voice.first_use_overlay import FirstUseVoiceOverlay
+    first_use_guide = FirstUseVoiceGuide(controller)
+    first_use_overlay = FirstUseVoiceOverlay(first_use_guide, app)
     from .gestures.gesture_hud import GestureHud
 
     gesture_hud = GestureHud(app, diagnostic=controller._append_background_diagnostic)
@@ -304,7 +308,6 @@ def main(argv: list[str] | None = None) -> int:
                 touchpad.supported
                 and (touchpad.active or (touchpad.available and not touchpad.busy))
             )
-            tray.setToolTip(f"Mythlink · {controller.connectionInfo['detail']}")
             if hasattr(tray, "setConnectionStatus"):
                 tray.setConnectionStatus(
                     controller.connected, controller.batteryAvailable,

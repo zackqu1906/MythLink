@@ -10,10 +10,11 @@ Item {
     property bool keyboardAvailable: false
     property bool voiceBiasAvailable: false
 
-    readonly property int rowHeight: 52
+    readonly property bool compact: width < 590
+    readonly property int rowHeight: compact ? 72 : 52
     readonly property int sourceWidth: 78
     readonly property int usageWidth: 90
-    readonly property int actionWidth: 122
+    readonly property int actionWidth: compact ? 86 : 122
     readonly property bool searching: search.text.trim().length > 0
     property int dragIndex: -1
     property int dragStartIndex: -1
@@ -127,15 +128,18 @@ Item {
         anchors.bottomMargin: 20
         spacing: 12
 
-        RowLayout {
+        GridLayout {
             Layout.fillWidth: true
-            spacing: 10
+            columns: panel.compact ? 2 : 5
+            columnSpacing: 10
+            rowSpacing: 7
             FigmaTextField {
                 id: search
                 objectName: "hotwordSearchField"
                 Layout.fillWidth: true
-                Layout.minimumWidth: 120
-                Layout.maximumWidth: 280
+                Layout.columnSpan: panel.compact ? 2 : 1
+                Layout.minimumWidth: panel.compact ? 0 : 120
+                Layout.maximumWidth: panel.compact ? Infinity : 280
                 hintText: "搜索热词"
                 Accessible.name: hintText
                 enabled: !panel.dragging
@@ -148,7 +152,7 @@ Item {
                 id: newWord
                 objectName: "hotwordAddField"
                 Layout.fillWidth: true
-                Layout.minimumWidth: 140
+                Layout.minimumWidth: panel.compact ? 0 : 140
                 Layout.maximumWidth: 340
                 hintText: "添加人名或术语"
                 Accessible.name: "添加热词"
@@ -164,17 +168,18 @@ Item {
                 enabled: newWord.text.trim().length > 0 && !panel.dragging
                 onClicked: panel.addWord()
             }
-            Item { Layout.fillWidth: true }
-            Label {
-                text: "从语音纠正学习"
-                color: theme.text
-                font.pixelSize: 14
-            }
-            PreferenceSwitch {
-                objectName: "hotwordAutoLearnToggle"
-                checked: panel.service.autoLearn
-                Accessible.name: "从语音纠正学习热词"
-                onClicked: panel.service.autoLearn = checked
+            Item { Layout.fillWidth: true; visible: !panel.compact }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Layout.columnSpan: panel.compact ? 2 : 1
+                spacing: 8
+                Label { text: "从语音纠正学习"; color: theme.text; font.pixelSize: 14 }
+                PreferenceSwitch {
+                    objectName: "hotwordAutoLearnToggle"
+                    checked: panel.service.autoLearn
+                    Accessible.name: "从语音纠正学习热词"
+                    onClicked: panel.service.autoLearn = checked
+                }
             }
         }
 
@@ -193,6 +198,7 @@ Item {
                 spacing: 0
                 Rectangle {
                     Layout.fillWidth: true
+                    visible: !panel.compact
                     Layout.preferredHeight: 38
                     color: theme.subtle
                     RowLayout {
@@ -232,7 +238,7 @@ Item {
                         activeFocusOnTab: true
                         boundsBehavior: Flickable.StopAtBounds
                         keyNavigationEnabled: true
-                        ScrollBar.vertical: ScrollBar { width: 6 }
+                        ScrollBar.vertical: SettingsScrollBar { }
 
                         Keys.onEscapePressed: event => {
                             if (!panel.dragging) return
@@ -285,7 +291,7 @@ Item {
                                 anchors.fill: parent
                                 anchors.leftMargin: 12
                                 anchors.rightMargin: 12
-                                spacing: 12
+                                spacing: panel.compact ? 7 : 12
                                 Item {
                                     Layout.preferredWidth: 20
                                     Layout.preferredHeight: 24
@@ -302,26 +308,48 @@ Item {
                                         }
                                     }
                                 }
-                                Label {
-                                    objectName: "hotwordLabel_" + entry.wordId
+                                ColumnLayout {
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
-                                    text: entry.word
-                                    textFormat: Text.PlainText
-                                    elide: Text.ElideRight
-                                    font.pixelSize: 15
-                                    font.weight: Font.Medium
-                                    color: entry.wordEnabled ? theme.text : theme.muted
+                                    spacing: 1
+                                    Label {
+                                        objectName: "hotwordLabel_" + entry.wordId
+                                        Layout.fillWidth: true
+                                        text: entry.word
+                                        textFormat: Text.PlainText
+                                        elide: Text.ElideRight
+                                        font.pixelSize: 15
+                                        font.weight: Font.Medium
+                                        color: entry.wordEnabled ? theme.text : theme.muted
+                                    }
+                                    TableLabel {
+                                        visible: panel.compact
+                                        Layout.fillWidth: true
+                                        text: "语音 · " + entry.voiceStatus
+                                        font.pixelSize: 11
+                                    }
+                                    TableLabel {
+                                        visible: panel.compact
+                                        Layout.fillWidth: true
+                                        text: "键盘 · " + entry.keyboardStatus
+                                        font.pixelSize: 11
+                                    }
                                 }
-                                TableLabel { Layout.preferredWidth: panel.sourceWidth; text: entry.wordSource }
+                                TableLabel {
+                                    visible: !panel.compact
+                                    Layout.preferredWidth: panel.sourceWidth
+                                    text: entry.wordSource
+                                }
                                 TableLabel {
                                     objectName: "hotwordVoiceStatus_" + entry.wordId
+                                    visible: !panel.compact
                                     Layout.preferredWidth: panel.usageWidth
                                     text: entry.voiceStatus
                                     color: entry.wordEnabled && panel.voiceBiasAvailable && entry.voiceSelected ? theme.success : theme.muted
                                 }
                                 TableLabel {
                                     objectName: "hotwordKeyboardStatus_" + entry.wordId
+                                    visible: !panel.compact
                                     Layout.preferredWidth: panel.usageWidth
                                     text: entry.keyboardStatus
                                     color: entry.wordEnabled && panel.keyboardAvailable ? theme.success : theme.muted
@@ -335,7 +363,7 @@ Item {
                                         Accessible.name: "编辑热词 " + entry.word
                                         quiet: true
                                         implicitHeight: 34
-                                        leftPadding: 10; rightPadding: 10
+                                        leftPadding: panel.compact ? 6 : 10; rightPadding: leftPadding
                                         enabled: !panel.dragging
                                         onClicked: panel.editWord(entry.index)
                                     }
@@ -345,7 +373,7 @@ Item {
                                         Accessible.name: "删除热词 " + entry.word
                                         quiet: true
                                         implicitHeight: 34
-                                        leftPadding: 10; rightPadding: 10
+                                        leftPadding: panel.compact ? 6 : 10; rightPadding: leftPadding
                                         enabled: !panel.dragging
                                         onClicked: panel.service.remove(entry.wordId)
                                     }
@@ -371,8 +399,8 @@ Item {
                         anchors.top: words.top
                         anchors.bottom: words.bottom
                         anchors.left: words.left
-                        width: Math.max(44, words.width - 24 - 4 * 12 - panel.sourceWidth
-                            - 2 * panel.usageWidth - panel.actionWidth)
+                        width: Math.max(44, words.width - 24 - panel.actionWidth
+                            - (panel.compact ? 7 : 4 * 12 + panel.sourceWidth + 2 * panel.usageWidth))
                         acceptedButtons: Qt.LeftButton
                         hoverEnabled: true
                         preventStealing: true

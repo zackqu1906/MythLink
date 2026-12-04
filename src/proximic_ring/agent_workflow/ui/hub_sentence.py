@@ -106,7 +106,7 @@ class SentenceCard(QWidget):
                 background='transparent' if editor.selection_preview else '#f1f5ff'
                 editor.setStyleSheet(f'QPlainTextEdit {{font-size:{round(15*s)}px;color:{accent};border:0;border-radius:{round(5*s)}px;background:{background};padding:{round(2*s)}px;selection-background-color:{accent};selection-color:white;}}')
             editor.setVisible(active);editor.viewport().update()
-        self.setToolTip(''.join(self.value(p['parameter']) or self.display['parameters'][p['parameter']]['label'] if 'parameter' in p else p['text'] for p in self.parts))
+        self.setAccessibleDescription(''.join(self.value(p['parameter']) or self.display['parameters'][p['parameter']]['label'] if 'parameter' in p else p['text'] for p in self.parts))
         self.update()
         self.layout_timer.start(0)
 

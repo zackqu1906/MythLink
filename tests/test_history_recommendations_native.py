@@ -73,7 +73,7 @@ try:
     assert native.title.stringValue() == controller.title
     selected_plan = controller.plan
     assert native.plan.stringValue() == selected_plan
-    assert native.plan.toolTip() == selected_plan
+    assert native.plan.toolTip() is None
     native.execute_button.performClick_(None)
     app.processEvents()
     assert len(agent.commands) == 1 and '记录 1' in agent.commands[0]['text']
@@ -86,7 +86,7 @@ try:
     controller.open()
     assert native.execute_button.title() == '回到任务'
     assert native.title.stringValue() == TASK_TITLE
-    assert native.execute_button.toolTip() == TITLE
+    assert native.execute_button.toolTip() is None and native.execute_button.accessibilityHelp() == TITLE
     native.execute_button.performClick_(None)
     app.processEvents()
     assert opened == [THREAD] and len(agent.commands) == 1

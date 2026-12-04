@@ -13,8 +13,9 @@ UiScrollView {
     readonly property bool historyFiltered: historySearch.text.trim().length > 0
         || historyModel.modeFilter !== "all" || historyModel.outcomeFilter !== "all"
         || historyModel.applicationFilter !== "all" || historyModel.timeFilter !== "all"
-    onVisibleChanged: if (!visible && controller) { controller.voicePractice.cancel(); voiceGestureDialog.close() }
-    onHistoryOnlyChanged: if (historyOnly && controller) { controller.voicePractice.cancel(); voiceGestureDialog.close() }
+    onVisibleChanged: if (!visible && controller) { controller.voicePractice.cancel() }
+    onHistoryOnlyChanged: if (historyOnly && controller) { controller.voicePractice.cancel() }
+    signal settingsRequested(string anchor)
     signal homeRequested()
     signal historyRequested()
     signal hotwordLibraryRequested()
@@ -48,21 +49,7 @@ UiScrollView {
         interval: 160
         onTriggered: page.historyModel.searchText = historySearch.text
     }
-    function configureGestures() { voiceGestureDialog.open() }
-    FigmaDialog {
-        id: voiceGestureDialog
-        objectName: "voiceGestureBindingDialog"
-        title: "配置语音手势"
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        width: Math.min(960, parent.width - 48)
-        height: Math.min(680, parent.height - 48)
-        modal: true; popupType: Popup.Item
-        contentItem: Loader {
-            active: voiceGestureDialog.visible
-            sourceComponent: VoiceGestureSettingsCard { controller: page.controller }
-        }
-    }
+    function configureGestures() { settingsRequested("voicegest") }
     function scrollToHistory() { historyRequested() }
     readonly property var currentVoiceBindings: {
         var rows = controller.voiceGestureConfiguration
@@ -78,42 +65,77 @@ UiScrollView {
         if (controller.statusKind === "starting" || controller.statusKind === "stopping") return "#AC781B"
         return controller.recognitionEnabled ? theme.success : theme.primary
     }
-    component WorkbenchNavigation: FigmaAction {
-        navigation: true
-        contentColor: enabled && (hovered || down) ? theme.primary : theme.muted
-        trailingAsset: enabled && (hovered || down) ? "../assets/figma/redesign-246-3060-navigation-active.svg" : ""
+    component SettingsLink: FigmaAction {
+        quiet: true
+        hoverColor: theme.line
+        symbol: "settings"; iconSize: 16
+        font.pixelSize: 13; implicitHeight: 32
+        leftPadding: 8; rightPadding: 8
+        Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
     }
     Column {
         id: pageContent
         width: page.availableWidth
         spacing: 16
         Rectangle {
-            id: voiceInputCard
-            objectName: "voiceInputCard"
-            visible: !page.historyOnly
-            width: parent.width; height: voiceStatus.implicitHeight + 40
-            radius: 12; color: theme.surface; border.color: theme.line
+            objectName: "voiceInputCard"; visible: !page.historyOnly
+            width: parent.width; height: recognition.implicitHeight + 28; radius: 12
+            color: theme.subtle; border.color: theme.line
             ColumnLayout {
-                id: voiceStatus
-                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 20 }
-                spacing: 12
-                RowLayout {
-                    Layout.fillWidth: true; Layout.preferredHeight: 40; spacing: 12
-                    Label { Layout.preferredHeight: 36; Layout.alignment: Qt.AlignTop; verticalAlignment: Text.AlignVCenter; text: page.controller.touchpad.blocksVoice ? "语音识别已暂停" : "语音输入"; objectName: "voiceStatusTitle"; color: theme.text; font.pixelSize: 22; font.weight: Font.Medium }
-                    VoiceRecognitionControl {
-                        objectName: "voiceRecognitionButton"
-                        Layout.alignment: Qt.AlignTop; Layout.topMargin: 3
-                        controller: page.controller
+                id: recognition
+                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 14 }
+                spacing: 8
+                GridLayout {
+                    Layout.fillWidth: true
+                    columns: recognition.width >= recognitionMode.implicitWidth + voiceSettings.implicitWidth + columnSpacing ? 2 : 1
+                    columnSpacing: 10; rowSpacing: 4
+                    RowLayout {
+                        id: recognitionMode
+                        Layout.fillWidth: true; spacing: 10
+                        Label { objectName: "voiceRecognitionTitle"; text: "语音识别"; color: theme.text; font.pixelSize: 16; font.weight: Font.DemiBold }
+                        VoiceRecognitionControl { objectName: "voiceRecognitionButton"; controller: page.controller }
+                        Item { Layout.fillWidth: true }
                     }
-                    Item { Layout.fillWidth: true }
-                    WorkbenchNavigation { objectName: "voiceHotwordLibraryButton"; Layout.alignment: Qt.AlignTop; text: "热词库"; onClicked: page.hotwordLibraryRequested() }
-                    WorkbenchNavigation { objectName: "openVoiceGestureSettingsButton"; Layout.alignment: Qt.AlignTop; text: "配置手势"; onClicked: page.configureGestures() }
+                    SettingsLink { id: voiceSettings; objectName: "voiceSettingsButton"; text: "语音设置"; onClicked: page.settingsRequested("capture") }
                 }
-                Label {
-                    objectName: "voiceStatusDetail"; Layout.fillWidth: true; wrapMode: Text.Wrap
-                    visible: page.controller.touchpad.blocksVoice
-                    text: "笔画输入期间语音识别已暂停，结束书写后恢复。"
-                    color: theme.muted; font.pixelSize: 13
+                Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: theme.line }
+                GridLayout {
+                    Layout.fillWidth: true
+                    columns: width >= microphoneLabel.implicitWidth + voiceSoundCheck.implicitWidth + columnSpacing ? 2 : 1
+                    columnSpacing: 10; rowSpacing: 4
+                    Label { id: microphoneLabel; Layout.fillWidth: true; text: "麦克风测试"; color: theme.text; font.pixelSize: 13 }
+                    VoiceAudioTest {
+                        id: voiceSoundCheck
+                        objectName: "voiceCompactAudioTest"
+                        Layout.alignment: Qt.AlignRight
+                        compact: true
+                        practice: page.controller.voicePractice
+                    }
+                }
+                Label { objectName: "voiceCompactAudioStatus"; visible: voiceSoundCheck.attempted; Layout.fillWidth: true; text: voiceSoundCheck.statusText; color: voiceSoundCheck.statusColor; font.pixelSize: 12; wrapMode: Text.Wrap }
+                Label { visible: page.controller.touchpad.blocksVoice; Layout.fillWidth: true; text: "笔画输入期间语音识别已暂停，结束书写后恢复。"; color: theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap }
+                RowLayout {
+                    visible: !page.controller.connected || page.controller.voiceRetryPending || page.controller.voiceRuntimeError.length > 0 || page.controller.statusKind === "error" || !page.controller.inlineInput.ready
+                    Layout.fillWidth: true
+                    Label { objectName: "voiceStatusTitle"; text: !page.controller.connected ? "请先在首页连接 Ring" : page.controller.voiceRuntimeError.length > 0 ? "语音暂不可用" : page.controller.statusTitle; color: theme.muted; font.pixelSize: 14; Layout.fillWidth: true; wrapMode: Text.Wrap }
+                    FigmaAction { objectName: "voiceHomeButton"; visible: !page.controller.connected; text: "返回首页"; onClicked: page.homeRequested() }
+                }
+                Label { objectName: "voiceStatusDetail"; Layout.fillWidth: true; visible: page.controller.voiceRetryPending || page.controller.voiceRuntimeError.length > 0 || page.controller.statusKind === "error"; text: page.controller.voiceRuntimeError || page.controller.statusDetail; font.pixelSize: 14; color: page.controller.statusKind === "error" ? theme.warning : theme.muted; wrapMode: Text.Wrap }
+                PermissionNotice { objectName: "accessibilityPermissionWarning"; Layout.fillWidth: true; actionText: ""; message: page.controller.inlineInput.permissions.accessibilityWarningText ? page.controller.inlineInput.permissions.accessibilityWarningText + " 请在「设置 → 设备与权限 → 系统权限」中管理。" : "" }
+
+            }
+        }
+        Rectangle {
+            visible: !page.historyOnly
+            width: parent.width; height: gestures.implicitHeight + 28; radius: 12
+            color: theme.subtle; border.color: theme.line
+            ColumnLayout {
+                id: gestures
+                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 14 }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { text: "语音手势"; Layout.fillWidth: true; font.pixelSize: 16; font.weight: Font.DemiBold; color: theme.text }
+                    SettingsLink { objectName: "openVoiceGestureSettingsButton"; text: "配置手势"; onClicked: page.configureGestures() }
                 }
                 Flow {
                     id: gestureBindings
@@ -127,7 +149,7 @@ UiScrollView {
                             required property var modelData
                             objectName: "voiceCurrentBinding_" + modelData.voiceAction
                             width: bindingContent.implicitWidth + 16
-                            height: 44
+                            height: 34
                             Row {
                                 id: bindingContent
                                 anchors.left: parent.left; anchors.leftMargin: 8
@@ -155,18 +177,18 @@ UiScrollView {
                                         anchors.right: parent.right; anchors.bottom: parent.bottom
                                         text: "2"; font.pixelSize: 10; font.bold: true; color: theme.muted
                                     }
-                                    Text { anchors.centerIn: parent; visible: !gestureIcon.gesture; text: "—"; color: theme.muted; font.pixelSize: 16 }
+                                    Text { anchors.centerIn: parent; visible: !gestureIcon.gesture; text: "—"; color: theme.muted; font.pixelSize: 13 }
                                 }
                                 Label {
                                     objectName: "voiceCurrentGesture_" + bindingItem.modelData.voiceAction
                                     text: bindingItem.modelData.gestureLabel
-                                    font.family: theme.family; font.pixelSize: 16; font.weight: Font.Medium
+                                    font.family: theme.family; font.pixelSize: 13; font.weight: Font.Medium
                                     color: theme.text; lineHeight: 24; lineHeightMode: Text.FixedHeight
                                 }
                                 Label {
                                     objectName: "voiceCurrentFunction_" + bindingItem.modelData.voiceAction
                                     text: bindingItem.modelData.label
-                                    font.family: theme.family; font.pixelSize: 16
+                                    font.family: theme.family; font.pixelSize: 13
                                     color: theme.muted; lineHeight: 24; lineHeightMode: Text.FixedHeight
                                 }
                             }
@@ -174,70 +196,22 @@ UiScrollView {
                     }
                 }
 
-                RowLayout {
-                    visible: !page.controller.connected || page.controller.voiceRetryPending || page.controller.voiceRuntimeError.length > 0 || page.controller.statusKind === "error" || !page.controller.inlineInput.ready
-                    Layout.fillWidth: true
-                    Label { objectName: "voiceStatusTitle"; text: !page.controller.connected ? "请先在首页连接 Ring" : page.controller.voiceRuntimeError.length > 0 ? "语音暂不可用" : page.controller.statusTitle; color: theme.muted; font.pixelSize: 14; Layout.fillWidth: true; wrapMode: Text.Wrap }
-                    FigmaAction { objectName: "voiceHomeButton"; visible: !page.controller.connected; text: "返回首页"; onClicked: page.homeRequested() }
-                }
-                Label { objectName: "voiceStatusDetail"; Layout.fillWidth: true; visible: page.controller.voiceRetryPending || page.controller.voiceRuntimeError.length > 0 || page.controller.statusKind === "error"; text: page.controller.voiceRuntimeError || page.controller.statusDetail; font.pixelSize: 14; color: page.controller.statusKind === "error" ? theme.warning : theme.muted; wrapMode: Text.Wrap }
-                PermissionNotice { objectName: "accessibilityPermissionWarning"; Layout.fillWidth: true; actionText: ""; message: page.controller.inlineInput.permissions.accessibilityWarningText ? page.controller.inlineInput.permissions.accessibilityWarningText + " 请在「设置 → 设备与权限 → 系统权限」中管理。" : "" }
             }
         }
         Rectangle {
-            objectName: "voiceTrialCard"
-            visible: !page.historyOnly
-            width: parent.width; height: Math.max(voiceTrialContent.implicitHeight + 40, page.availableHeight - voiceInputCard.height - pageContent.spacing)
-            radius: 12; color: theme.surface; border.color: theme.line
+            objectName: "voiceTrialCard"; visible: !page.historyOnly
+            width: parent.width; height: editorLayout.implicitHeight + 28; radius: 12
+            color: theme.subtle; border.color: theme.line
             ColumnLayout {
-                id: voiceTrialContent
-                anchors.fill: parent; anchors.margins: 20; spacing: 12
+                id: editorLayout
+                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 14 }
                 RowLayout {
-                    Layout.fillWidth: true; Layout.preferredHeight: 36
-                    Label { Layout.fillWidth: true; Layout.preferredHeight: 32; Layout.alignment: Qt.AlignTop; verticalAlignment: Text.AlignVCenter; text: "输入模拟"; color: theme.text; font.pixelSize: 22; font.weight: Font.Medium }
-                    WorkbenchNavigation { objectName: "voiceTutorialButton"; text: "功能教学"; onClicked: page.tutorialRequested() }
+                    Layout.fillWidth: true
+                    Label { text: "输入练习"; Layout.fillWidth: true; font.pixelSize: 16; font.weight: Font.DemiBold; color: theme.text }
+                    SettingsLink { objectName: "voiceHotwordLibraryButton"; text: "热词库"; onClicked: page.hotwordLibraryRequested() }
                 }
-                ColumnLayout {
-                    Layout.fillWidth: true; spacing: 4
-                    Label { Layout.preferredHeight: 24; verticalAlignment: Text.AlignVCenter; text: "输入源"; color: theme.text; font.pixelSize: 16 }
-                    RowLayout {
-                        Layout.fillWidth: true; spacing: 8
-                        AudioInputSelect {
-                            objectName: "voiceAudioSourceCombo"
-                            Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 1
-                            leftPadding: 16; font.pixelSize: 16; font.weight: Font.Medium
-                            controller: page.controller
-                        }
-                        VoiceAudioTest {
-                            id: voiceSoundCheck
-                            objectName: "voiceCompactAudioTest"
-                            Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 1
-                            compact: true
-                            practice: page.controller.voicePractice
-                        }
-                    }
-                    Label {
-                        objectName: "voiceCompactAudioStatus"
-                        Layout.fillWidth: true
-                        visible: voiceSoundCheck.attempted
-                        text: voiceSoundCheck.statusText
-                        color: voiceSoundCheck.statusColor
-                        font.pixelSize: 12; wrapMode: Text.Wrap
-                    }
-                }
-                ColumnLayout {
-                    Layout.fillWidth: true; Layout.fillHeight: true; spacing: 8
-                    Label { Layout.preferredHeight: 24; verticalAlignment: Text.AlignVCenter; text: "测试文本框"; color: theme.text; font.pixelSize: 16 }
-                    VoicePracticeEditor {
-                        Layout.fillWidth: true; Layout.fillHeight: true
-                    }
-                }
+                VoicePracticeEditor { Layout.fillWidth: true; Layout.preferredHeight: 132 }
             }
-        }
-        SavedScreenshotContextCard {
-            visible: page.historyOnly
-            width: parent.width
-            capture: page.controller.ringGestures.screenshot
         }
         Rectangle {
             id: voiceHistoryCard
@@ -305,7 +279,7 @@ UiScrollView {
                         }
                         FilterField {
                             title: "应用"
-                            VoiceHistorySelect {
+                            VoiceHistoryApplicationSelect {
                                 objectName: "voiceHistoryApplicationFilter"
                                 Layout.fillWidth: true; Layout.minimumWidth: 0
                                 Accessible.name: "应用"
@@ -361,7 +335,6 @@ UiScrollView {
                         id: historyOptionsButton
                         objectName: "voiceHistoryOptionsButton"
                         asset: "more"; filled: true; hint: "更多历史操作"
-                        menuOpen: historyOptions.visible
                         onClicked: historyOptions.open()
                         UiMenu {
                             id: historyOptions
@@ -378,7 +351,8 @@ UiScrollView {
                     }
                 }
                 RowLayout {
-                    Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; visible: page.historyFiltered; spacing: 12
+                    Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; spacing: 12
+                    visible: page.historyFiltered || page.historyModel.count > voiceHistoryList.count
                     Label {
                         text: "最近记录"; color: historyTheme.text
                         font.family: historyTheme.family; font.pixelSize: historyTheme.sectionSize; font.weight: Font.Medium
@@ -387,7 +361,9 @@ UiScrollView {
                     Label {
                         objectName: "voiceHistoryCount"
                         Layout.fillWidth: true
-                        text: page.historyFiltered ? "找到 " + voiceHistoryList.count + " 条 · 共 " + page.controller.voiceHistoryCount + " 条" : ""
+                        text: (page.historyFiltered ? "找到 " + page.historyModel.count + " 条 · " : "")
+                            + (page.historyModel.count > voiceHistoryList.count ? "显示最近 " + voiceHistoryList.count + " 条 · " : "")
+                            + "共 " + page.controller.voiceHistoryCount + " 条"
                         color: historyTheme.muted; font.family: historyTheme.family; font.pixelSize: historyTheme.detailSize
                     }
                 }
@@ -409,7 +385,7 @@ UiScrollView {
                     objectName: "voiceHistoryList"
                     Layout.fillWidth: true; Layout.fillHeight: true; Layout.leftMargin: 20; Layout.rightMargin: 20; Layout.bottomMargin: 20
                     clip: true; spacing: 12
-                    model: page.historyModel
+                    model: page.historyModel.visibleMatches
                     ScrollBar.vertical: PreferenceScrollBar { }
                     delegate: VoiceHistoryEntry {
                         width: voiceHistoryList.width

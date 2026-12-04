@@ -317,7 +317,6 @@ private final class StrokeMenuCell: FlippedView {
         let size = value.count > 1 ? max(14, min(23, 100 / CGFloat(value.count))) : 44
         label.font = NSFont(name: "Kaiti SC", size: size) ?? .systemFont(ofSize: size)
         label.lineBreakMode = .byTruncatingTail
-        label.toolTip = value.count > 1 ? value : nil
         needsLayout = true
         image.image = nil
         label.isHidden = false

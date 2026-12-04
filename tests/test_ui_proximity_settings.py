@@ -186,6 +186,9 @@ def test_calibration_updates_live_display_and_monitor_baseline(proximity_ui, mod
     # Both routes notify QML immediately, without waiting for a monitor report.
     assert item(root, "lockLiveBaseline").property("text") == "-80.0 dBm"
     assert item(root, "lockLiveThreshold").property("text") == "-86.0 dBm"
+    chart = item(root, "lockLiveChart")
+    assert item(chart, "proximityChartInspection_baseline").property("text") == "-80.0"
+    assert item(chart, "proximityChartInspection_threshold").property("text") == "-86.0"
     # Calibration changes boundaries, not the last real Bluetooth measurement.
     assert item(root, "lockLiveRaw").property("text") == "-79.0 dBm"
     saved = json.loads(controller._settings.value("proximity/calibrations/" + proximity._target))
@@ -233,12 +236,17 @@ def test_signal_chart_scrolls_and_marks_actual_departure_states(proximity_ui, tm
         smoothed = raw if i == 0 else smoothed * 0.6 + raw * 0.4
         state = ("calibrating" if 8 <= elapsed < 18
                  else "away" if elapsed >= 51 else "normal")
-        timeline.record(dict(raw=raw, smoothed=smoothed, baseline=baseline, threshold=baseline - 8,
+        timeline.record(dict(raw=raw, smoothed=smoothed, baseline=baseline, threshold=baseline - 6,
                              state=state, weak_samples=1 if state == "away" else 0), sample=True)
+        for offset in (0, .25):
+            score = .48 + .45 * math.sin((elapsed + offset) / 3)
+            timeline.record_walk(score, score >= .83, score >= .83 and elapsed >= 51, False,
+                                 (now - 58 + elapsed + offset) * 1000)
     timeline._clock = time.monotonic
     chart = item(root, "lockLiveChart")
     canvas = item(chart, "proximitySignalCanvas")
     now = time.monotonic()
+    proximity._process.send(dict(event="monitor", connected=True, rssi=-75, raw_rssi=-75, rssi_age_seconds=0))
     proximity._process.send(dict(event="walk_score", uptime=now, score=.94, walking=True, away=True))
     proximity._process.send(dict(event="lock_trigger", uptime=now))
     QTest.qWait(200)
@@ -247,6 +255,9 @@ def test_signal_chart_scrolls_and_marks_actual_departure_states(proximity_ui, tm
     assert any(row.get("walking") and row.get("away") for row in rows)
     assert any(row.get("marker") == "lock" for row in rows)
     assert item(root, "lockLiveWalkScore").property("text") == "0.94"
+    assert item(chart, "proximityChartInspection_score").property("text") == "0.94"
+    assert item(chart, "proximityChartInspection_raw").property("text") == "-75.0"
+    assert "2 dB" in item(chart, "proximityChartLockThreshold").property("text")
     click(chart, "proximityChartPause")
     frozen = chart.property("viewNow")
     timeline.record(dict(raw=-75, smoothed=-75), sample=True)
@@ -264,7 +275,7 @@ def test_signal_chart_scrolls_and_marks_actual_departure_states(proximity_ui, tm
     card = item(chart, "proximityChartReadout")
     card_position = card.mapToScene(QPointF())
     card_height = card.height()
-    assert card_position.y() >= position.y() + canvas.height()
+    assert card_position.y() + card_height <= position.y() + 1
     assert card_position.x() >= 0 and card_position.x() + card.width() <= root.width()
     assert card_position.y() + card.height() <= root.height()
     fixed_now = time.monotonic()
@@ -282,6 +293,8 @@ def test_signal_chart_scrolls_and_marks_actual_departure_states(proximity_ui, tm
         assert selected["time"] == expected["time"]
         for key in ("raw", "baseline", "threshold"):
             assert item(chart, "proximityChartInspection_" + key).property("text") == f"{expected[key]:.1f}"
+        expected_score = .48 + .45 * math.sin(index * .5 / 3)
+        assert item(chart, "proximityChartInspection_score").property("text") == f"{expected_score:.2f}"
         assert card.mapToScene(QPointF()) == card_position and card.height() == card_height
         if index == 52:
             assert item(chart, "proximityChartInspectionState").property("text") == "未达到远离条件"
@@ -291,11 +304,15 @@ def test_signal_chart_scrolls_and_marks_actual_departure_states(proximity_ui, tm
             QTest.qWait(20)
             screenshot(root, tmp_path, f"lock-chart-calibration-band-{size[0]}.png")
     QTest.mouseMove(root, card_position.toPoint(), 0)
-    assert item(chart, "proximityChartInspectionTime").property("text") == "移动到曲线查看读数"
-    assert item(chart, "proximityChartInspection_raw").property("text") == "—"
+    assert item(chart, "proximityChartInspectionTime").property("text") == "实时读数"
+    assert item(chart, "proximityChartInspection_raw").property("text") == "-75.0"
     assert card.mapToScene(QPointF()) == card_position and card.height() == card_height
+    timeline._clock = lambda: fixed_now + 2
+    chart.refresh()
+    assert item(chart, "proximityChartInspection_score").property("text") == "—"
 
     # Empty history and missing intervals must not show an unrelated sample.
+    timeline._clock = lambda: fixed_now
     timeline.reset()
     QTest.qWait(160)
     center = area.mapToScene(QPointF(area.width() / 2, area.height() / 2)).toPoint()
@@ -305,6 +322,17 @@ def test_signal_chart_scrolls_and_marks_actual_departure_states(proximity_ui, tm
         timeline.record(dict(raw=-65, smoothed=-65, baseline=-64, threshold=-72, state="normal"),
                         sample=True, at=(fixed_now - age) * 1000)
     assert item(chart, "proximityChartInspection_raw").property("text") == "—"
+    assert item(chart, "proximityChartInspection_score").property("text") == "—"
+    timeline.record_walk(.41, False, False, False, (fixed_now - 30) * 1000)
+    chart.refresh()
+    assert item(chart, "proximityChartInspection_score").property("text") == "0.41"
+    assert item(chart, "proximityChartInspection_raw").property("text") == "—"
+    # A new helper reports the active policy; older helpers use the defaults above.
+    proximity._process.send(dict(event="monitor", connected=True, walk_thresholds=dict(
+        score=.87, lock_drop_db=3, wake_step_db=2, wake_median_rise_db=2.5, wake_separation_db=2)))
+    assert chart.property("walkingThreshold") == .87
+    assert "3 dB" in item(chart, "proximityChartLockThreshold").property("text")
+    assert "2.5 dB" in item(chart, "proximityChartWakeThreshold").property("text")
     timeline._clock = time.monotonic
     root.setProperty("currentPage", 0); QTest.qWait(20)
     assert not chart.property("animating")

@@ -43,6 +43,17 @@ def enable_rime(component, path):
     wait_for_version(component, "current")
 
 
+def open_category(root, key):
+    assert QMetaObject.invokeMethod(root, "showSettingsCategory", Q_ARG("QVariant", key))
+    QTest.qWait(45)
+
+
+def leave_settings(root):
+    click(root, "settingsApplyButton")
+    QTest.qWait(45)
+    assert not root.property("settingsCategory")
+
+
 def test_keyboard_settings_share_one_sidebar_category_and_keep_independent_tabs(inline_ui, installer, monkeypatch):
     controller, _, _, root, _ = inline_ui
     value, _, calls = installer
@@ -61,47 +72,38 @@ def test_keyboard_settings_share_one_sidebar_category_and_keep_independent_tabs(
     root.resize(940, 700)
     root.show()
     dialog = root.findChild(QObject, "runtimeSettingsDialog")
-    QTest.qWait(35)
-    assert QMetaObject.invokeMethod(dialog, "open")
-    for _ in range(30):
-        if dialog.property("opened"):
-            break
-        QTest.qWait(15)
-    assert dialog.property("opened")
-    assert dialog.property("selectedCategory") == "general"
-    categories = dialog.property("categories")
-    if hasattr(categories, "toVariant"):
-        categories = categories.toVariant()
-    assert [category["key"] for category in categories if category["key"].startswith("keyboard")] == ["keyboard"]
-    for name in ("settingsKeyboardInputEntry", "keyboardInputSettingsTab", "keyboardAiSettingsButton"):
+    open_category(root, "general")
+    assert dialog.property("visible") and root.property("settingsCategory") == "general"
+    for name in ("settingsNav_keyboard", "keyboardInputSettingsTab", "keyboardAiSettingsButton"):
         entry = visual_child(root.contentItem(), name)
         assert entry is None or not entry.property("visible")
 
     enable_rime(controller.inlineInput, value.destination)
+    QTest.qWait(40)
     pane = root.findChild(QObject, "keyboardInputSettings")
     ai_pane = root.findChild(QObject, "keyboardAiSettings")
-    overview = root.findChild(QObject, "settingsPage0")
-    entry = visual_child(root.contentItem(), "settingsKeyboardInputEntry")
+    entry = visual_child(root.contentItem(), "settingsNav_keyboard")
     assert entry.property("visible") and not entry.property("checked")
+    assert visual_child(root.contentItem(), "settingsNav_keyboardAi") is None
     assert visual_child(root.contentItem(), "keyboardInputSettingsTab") is None
     assert visual_child(root.contentItem(), "keyboardAiSettingsButton") is None
     assert not pane.property("visible") and not ai_pane.property("visible")
 
-    click(root, "settingsKeyboardInputEntry")
+    click(root, "settingsNav_keyboard")
     input_tab = visual_child(root.contentItem(), "keyboardInputSettingsTab")
     ai_tab = visual_child(root.contentItem(), "keyboardAiSettingsButton")
-    assert dialog.property("selectedCategory") == overview.property("expandedSection") == "keyboard"
+    assert root.property("settingsCategory") == root.property("settingsSubsection") == "keyboard"
     assert entry.property("checked") and input_tab.property("checked") and not ai_tab.property("checked")
     assert input_tab.property("visible") and ai_tab.property("visible")
     assert pane.property("visible") and not ai_pane.property("visible")
     assert input_tab.mapToScene(QPointF()).x() > entry.mapToScene(QPointF(entry.width(), 0)).x()
     click(root, "keyboardAiSettingsButton")
-    assert dialog.property("selectedCategory") == "keyboard"
-    assert overview.property("expandedSection") == "keyboardAi"
+    assert root.property("settingsCategory") == "keyboard"
+    assert root.property("settingsSubsection") == "keyboardAi"
     assert entry.property("checked") and ai_tab.property("checked") and not input_tab.property("checked")
     assert ai_pane.property("visible") and not pane.property("visible")
-    click(root, "settingsKeyboardInputEntry")
-    assert overview.property("expandedSection") == "keyboardAi" and ai_tab.property("checked")
+    click(root, "settingsNav_keyboard")
+    assert root.property("settingsSubsection") == "keyboardAi" and ai_tab.property("checked")
     polish = ai_pane.findChild(QObject, "keyboardPolishSwitch")
     screen_context = ai_pane.findChild(QObject, "keyboardPolishScreenContextSwitch")
     screen_context_key = "MythlinkRimeKeyboardPolishScreenContextEnabled"
@@ -122,7 +124,7 @@ def test_keyboard_settings_share_one_sidebar_category_and_keep_independent_tabs(
     assert entry.property("visible") and ai_tab.property("visible")
     model_button = ai_pane.findChild(QObject, "keyboardModelPickerSetup")
     assert model_button.property("visible") and QMetaObject.invokeMethod(model_button, "clicked")
-    assert dialog.property("selectedCategory") == "advanced" and dialog.property("opened")
+    assert root.property("settingsCategory") == "models" and dialog.property("visible")
     catalog = root.findChild(QObject, "modelCatalog")
     assert catalog.property("visible") and catalog.property("focusKind") == "llm"
     for kind, provider_ids in {"asr": ("streaming_sensevoice", "funasr_nano", "volcengine", "bailian"),
@@ -132,17 +134,17 @@ def test_keyboard_settings_share_one_sidebar_category_and_keep_independent_tabs(
             assert logo is not None and logo.property("visible")
     assert not ai_pane.property("visible") and visual_child(root.contentItem(), "keyboardAiSettingsButton") is None
     assert entry.property("visible") and not entry.property("checked")
-    click(root, "settingsKeyboardInputEntry")
+    click(root, "settingsNav_keyboard")
     input_tab = visual_child(root.contentItem(), "keyboardInputSettingsTab")
     ai_tab = visual_child(root.contentItem(), "keyboardAiSettingsButton")
-    assert overview.property("expandedSection") == "keyboard" and input_tab.property("checked")
+    assert root.property("settingsSubsection") == "keyboard" and input_tab.property("checked")
     click(root, "keyboardAiSettingsButton")
     assert screen_context.property("checked") and settings.polish_screen_context_enabled()
     assert QMetaObject.invokeMethod(screen_context, "click")
     assert preferences[screen_context_key] is False
     assert not screen_context.property("checked") and not settings.polish_screen_context_enabled()
     click(root, "keyboardInputSettingsTab")
-    assert dialog.property("selectedCategory") == overview.property("expandedSection") == "keyboard"
+    assert root.property("settingsCategory") == root.property("settingsSubsection") == "keyboard"
     assert entry.property("checked") and input_tab.property("checked") and not ai_tab.property("checked")
     assert pane.property("visible") and not ai_pane.property("visible")
     assert pane.findChild(QObject, "keyboardPolishSwitch") is None
@@ -235,7 +237,8 @@ def test_keyboard_link_handles_cold_launch_and_ignores_unrelated_urls(inline_ui,
         dialog = root.findChild(QObject, "runtimeSettingsDialog")
         input_tab = visual_child(root.contentItem(), "keyboardInputSettingsTab")
         ai_tab = visual_child(root.contentItem(), "keyboardAiSettingsButton")
-        assert dialog.property("selectedCategory") == "keyboard"
+        assert dialog.property("visible")
+        assert root.property("settingsCategory") == root.property("settingsSubsection") == "keyboard"
         assert input_tab.property("checked") and not ai_tab.property("checked")
         assert root.findChild(QObject, "keyboardInputSettings").property("visible")
         ai_pane = root.findChild(QObject, "keyboardAiSettings")
@@ -243,7 +246,7 @@ def test_keyboard_link_handles_cold_launch_and_ignores_unrelated_urls(inline_ui,
         click(root, "keyboardAiSettingsButton")
         assert ai_tab.property("checked") and ai_pane.property("visible")
         QCoreApplication.sendEvent(app, QFileOpenEvent(QUrl("mythlink://settings/keyboard")))
-        assert dialog.property("selectedCategory") == "keyboard"
+        assert root.property("settingsCategory") == root.property("settingsSubsection") == "keyboard"
         assert input_tab.property("checked") and not ai_tab.property("checked")
         assert root.findChild(QObject, "keyboardInputSettings").property("visible")
         assert not ai_pane.property("visible")
@@ -275,8 +278,8 @@ def test_status_is_left_of_action_and_recovers_from_missing_permissions_and_old_
     root.show()
     QMetaObject.invokeMethod(root, "showSettings", Q_ARG("QVariant", 6))
     QTest.qWait(180)
-    assert root.findChild(QObject, "runtimeSettingsDialog").property("selectedCategory") == "devices"
-    assert root.findChild(QObject, "settingsPage0").property("expandedSection") == "permissions"
+    assert root.findChild(QObject, "runtimeSettingsDialog").property("visible")
+    assert root.property("settingsCategory") == "devices" and root.property("settingsSubsection") == "permissions"
 
     def item(name):
         result = root.findChild(QObject, name)
@@ -344,7 +347,7 @@ def test_status_is_left_of_action_and_recovers_from_missing_permissions_and_old_
     wait_for_version(controller.inlineInput, 'newer')
     assert item("inputMethodVersionStatus").property("text") == "已是更高版本"
     assert item("settingsInputMethodButton").property("text") == "输入设置"
-    QMetaObject.invokeMethod(item("runtimeSettingsDialog"), "close")
+    leave_settings(root)
 
 
 def test_update_completion_rereads_version_even_when_the_installer_reports_success(inline_ui, installer):
@@ -390,15 +393,12 @@ def test_home_reports_old_input_method_and_clears_notice_after_real_update(
     assert not controller.inlineInput.installing
     assert '先结束当前语音' in notice.property('message')
     assert not calls and not dialog.property('visible')
-    QMetaObject.invokeMethod(root.findChild(QObject, 'runtimeSettingsButton'), 'click')
-    QTest.qWait(160)
+    open_category(root, "general")
     assert dialog.property('visible')
-    click(root, "settingsPermissionsEntry")
-    assert dialog.property("selectedCategory") == "devices"
-    assert root.findChild(QObject, "settingsPage0").property("expandedSection") == "permissions"
+    click(root, "settingsNav_devices")
+    assert root.property("settingsCategory") == "devices" and root.property("settingsSubsection") == "permissions"
     assert root.findChild(QObject, 'settingsInputMethodButton').property('visible')
-    QMetaObject.invokeMethod(dialog, 'close')
-    QTest.qWait(160)
+    leave_settings(root)
     controller.inlineInput._installing = True
     controller.inlineInput._installation_message = '正在更新输入法…'
     controller.inlineInput.changed.emit()
@@ -478,14 +478,14 @@ def test_manual_activation_opens_settings_and_refreshes_after_user_returns(inlin
     assert report["code"] == "IME-MODE-DISABLED"
     assert copied[-1]["current_check"]["code"] == report["code"]
     assert json.loads(controller._settings.value("diagnostics/lastIMEInstall")) == report
-    click(root, "runtimeSettingsButton")
-    click(root, "settingsPermissionsEntry")
+    open_category(root, "permissions")
     button = root.findChild(QObject, "settingsInputMethodButton")
     assert button.property("visible") and button.property("text") == "打开键盘设置"
     opened = []
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
     QMetaObject.invokeMethod(button, "click")
     assert opened == ["x-apple.systempreferences:com.apple.Keyboard-Settings.extension"]
+    leave_settings(root)
     # Returning from System Settings checks the mode without reinstalling.
     calls.clear()
     state["enabled"] = True

@@ -195,16 +195,17 @@ class SensorsMixin:
             self._imu_stopping = False
 
     @serialized_control
-    async def mic_recording_status_get(self):
+    async def mic_recording_status_get(self, *, timeout_s: float | None = None):
         assert self.client is not None
         self._mic_record_status_event.clear()
         await send_mic_record_status_get(self.client, self.rx_uuid)
         try:
             await wait_control_reply(
-                self, self._mic_record_status_event, self.timeout_s
+                self, self._mic_record_status_event,
+                self.timeout_s if timeout_s is None else timeout_s,
             )
         except TimeoutError:
-            pass
+            return None
         return self.mic_recording_status
 
     @serialized_control
@@ -231,13 +232,14 @@ class SensorsMixin:
         """Stop the active flash recording and finalize it."""
         return await self._mic_recording_control(start=False)
 
-    async def wait_mic_recording_finished(self, timeout_s: float) -> None:
-        """Wait for a persisted recording notification, or the next poll."""
+    async def wait_mic_recording_finished(self, timeout_s: float) -> bool:
+        """Return True on a persisted recording notification, False on poll timeout."""
         try:
             await asyncio.wait_for(self._mic_record_finished_event.wait(), timeout_s)
         except TimeoutError:
-            return
+            return False
         self._mic_record_finished_event.clear()
+        return True
 
     @serialized_control
     async def mic_recording_list(self, *, timeout_s: float | None = None):

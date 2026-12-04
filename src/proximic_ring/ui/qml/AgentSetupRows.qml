@@ -15,7 +15,6 @@ ColumnLayout {
         descriptionObjectName: "agentConnectionMessage"
         description: pane.agent.connectionMessage
         SettingsStatusAction {
-                preferenceStyle: true
             statusObjectName: "agentConnectionStatus"
             statusText: pane.agent.connectionStatus
             statusReady: pane.agent.connectionReady
@@ -45,7 +44,6 @@ ColumnLayout {
         descriptionObjectName: "agentEmbeddingMessage"
         description: pane.agent.setup.status
         SettingsStatusAction {
-                preferenceStyle: true
             statusObjectName: "agentEmbeddingStatus"
             statusText: pane.agent.setup.busy ? "处理中"
                 : pane.agent.setup.ready ? "已下载" : "未下载"

@@ -98,9 +98,6 @@ ColumnLayout {
                         text: [entry.modelData.recordedAt, entry.modelData.duration].filter(Boolean).join(" · ")
                         color: theme.muted; font.family: theme.family; font.pixelSize: 14
                         textFormat: Text.PlainText; elide: Text.ElideRight
-                        HoverHandler { id: metadataHover }
-                        ToolTip.visible: metadataHover.hovered && metadata.truncated
-                        ToolTip.text: metadata.text
                     }
                     FigmaAction {
                         objectName: "voiceNotesPlayButton"
@@ -109,9 +106,6 @@ ColumnLayout {
                         quiet: true
                         implicitHeight: 28; leftPadding: 8; rightPadding: 8
                         Accessible.name: entry.playing ? "停止播放" : "播放录音"
-                        ToolTip.visible: hovered && !pressed
-                        ToolTip.delay: 500
-                        ToolTip.text: Accessible.name
                         onClicked: page.notes.playRecording(entry.modelData.id)
                     }
                 }

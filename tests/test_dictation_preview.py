@@ -115,6 +115,7 @@ def test_tap_discards_late_output_but_records_generation_and_deadline(preview):
     detail = host._modification_dataset.load_details(host._voice_capture["interaction_id"])
     text = next(s for s in detail["sections"] if s["key"] == "dictation_preview")["items"]
     assert "未在有效期内生成" in text[0]["text"] and text[1]["text"] == "我带野餐垫。"
+    assert next(item['text'] for item in text if item['key'] == 'preview_vocabulary') == '无'
 
 
 @pytest.mark.parametrize("output,reason", [("我带","unchanged"), ("","empty"), ("甲\n乙","multiple_lines"),
@@ -165,7 +166,7 @@ def test_ark_request_uses_exact_single_answer_prompt_and_disabled_thinking():
     out = OpenAICompatibleTextProcessor(urlopen=transport).suggest_dictation(settings, "我带", "前文", {"scene":"对话","context":"野餐垫"})
     assert out == "我带野餐垫。" and calls[0]["thinking"] == {"type":"disabled"} and "reasoning" not in calls[0]
     messages = calls[0]["input"]
-    assert messages[0]["content"][0]["text"] == (Path(__file__).resolve().parents[1]/"tools/data/asr_recovery_fragment_joint_v2.txt").read_text()
+    assert messages[0]["content"][0]["text"] == (Path(__file__).resolve().parents[1]/"tools/data/asr_recovery_fragment_joint_v3.txt").read_text()
     assert json.loads(messages[1]["content"][0]["text"]) == {"scene":"对话","context":"野餐垫","before_cursor":"前文","asr_final":"我带"}
 
 
@@ -184,6 +185,10 @@ def test_hotword_preview_uses_one_existing_request_and_still_requires_down_swipe
     payload = json.loads(calls[0]["user_content"])
     assert payload["asr_final"] == host._inline_input._view["raw"] == "连接飞书"
     assert payload["personal_vocabulary"] == [{"word": "飞鼠", "previous_asr": "飞书"}]
+    wait_for(lambda: data(host).get('personal_vocabulary') == payload['personal_vocabulary'])
+    detail = host._modification_dataset.load_details(host._voice_capture['interaction_id'])
+    items = next(s['items'] for s in detail['sections'] if s['key'] == 'dictation_preview')
+    assert next(i['text'] for i in items if i['key'] == 'preview_vocabulary') == '飞鼠（历史误识别：飞书）'
     assert not any(m["type"] == "accept_dictation_preview" for m in host._inline_input.sent)
     native_state(host, True)
     assert controller.consume("swipe-down", host._disconnect_event, audio_busy=False)

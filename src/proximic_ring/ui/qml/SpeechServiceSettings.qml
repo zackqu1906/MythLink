@@ -11,26 +11,25 @@ ColumnLayout {
         && (controller.voiceRuntimeReady || controller.voiceRetryPending || controller.busy)
     readonly property bool local: ["streaming_sensevoice", "funasr_nano"].indexOf(controller.asrBackend) >= 0
     signal gpuSetupRequested()
-    spacing: 18
+    spacing: 10
     FigmaTheme { id: theme }
 
     FigmaFormGroup {
         flat: true
-        title: "语音识别"; symbol: "microphone"
-        description: pane.controller.voiceRuntimeReady ? "断开戒指后可更改识别服务与语言。" : ""
         FigmaFormRow {
             preferenceStyle: true
             title: "识别语言"
-            description: "不确定时可选择自动识别。"
+            description: pane.voiceSettingsLocked ? "断开戒指后可更改识别语言。" : ""
             FigmaSelect {
+                readonly property var codes: ["zh", "auto", "en", "yue", "ja", "ko"]
                 objectName: "asrLanguageCombo"
                 Layout.fillWidth: true
                 Accessible.name: "识别语言"
                 enabled: !pane.voiceSettingsLocked
                 model: ["中文", "自动", "英语", "粤语", "日语", "韩语"]
-                currentIndex: ["zh", "auto", "en", "yue", "ja", "ko"].indexOf(pane.controller.asrLanguage)
+                currentIndex: codes.indexOf(pane.controller.asrLanguage)
                 displayText: currentIndex < 0 ? pane.controller.asrLanguage : currentText
-                onActivated: pane.controller.asrLanguage = ["zh", "auto", "en", "yue", "ja", "ko"][currentIndex]
+                onActivated: index => pane.controller.asrLanguage = codes[index]
             }
         }
     }
@@ -85,12 +84,10 @@ ColumnLayout {
     FigmaFormGroup {
         flat: true
         objectName: "asrAdvancedGroup"
-        title: "本地识别性能"
-        visible: pane.local
+        visible: pane.local || Qt.platform.os === "windows" || pane.controller.computeDevices.length > 1
         FigmaFormRow {
             preferenceStyle: true
             objectName: "asrPerformanceRow"
-            visible: pane.local
             title: "本地识别性能"
             description: pane.controller.gpuStatusText
             FigmaSelect {
@@ -108,7 +105,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 visible: pane.controller.computeDevices.length <= 1
                 text: pane.controller.computeDevices.length ? pane.controller.computeDevices[0].label : "无可用运行设备"
-                color: theme.muted; font.pixelSize: 13; wrapMode: Text.Wrap
+                color: theme.muted; font.pixelSize: theme.captionSize; wrapMode: Text.Wrap
                 horizontalAlignment: Text.AlignRight
             }
             FigmaAction {

@@ -135,10 +135,9 @@ class NativeHistoryRecommendation:
         self.counter.setStringValue_(f"{controller.position} / {controller.count}" if controller.count else "")
         self.title.setStringValue_(controller.title)
         self.plan.setStringValue_(controller.plan)
-        self.plan.setToolTip_(controller.plan if controller.count else None)
         self.footer.setStringValue_("后台更新中…" if controller.refreshing else controller.interactionHint)
         self.execute_button.setTitle_(controller.actionLabel)
-        self.execute_button.setToolTip_(controller.threadTitle or None)
+        self.execute_button.setAccessibilityHelp_(controller.threadTitle or None)
         self.execute_button.setAccessibilityLabel_(controller.actionLabel + "：" + controller.title)
         self.execute_button.setEnabled_(controller.count > 0)
 

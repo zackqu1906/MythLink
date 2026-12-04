@@ -159,7 +159,6 @@ Rectangle {
         }
         background: Rectangle { radius: 12; color: parent.hovered ? "#484B50" : "#37393D" }
         Accessible.name: "切换到下一个任务"
-        ToolTip.visible: hovered; ToolTip.text: "切换到下一个任务"
         onClicked: agent.nextTask()
     }
 
@@ -178,7 +177,6 @@ Rectangle {
             }
         }
         Accessible.name: hint
-        ToolTip.visible: hovered; ToolTip.text: hint; ToolTip.delay: 650
     }
 
     component StatusMark: Rectangle {
@@ -644,8 +642,7 @@ Rectangle {
                         radius: 8
                     }
                     onClicked: agent.openCodexTask()
-                    ToolTip.visible: hovered; ToolTip.delay: 650
-                    ToolTip.text: enabled ? "打开 Codex 并跳转到此任务的对话" : "任务创建对话后可打开"
+                    Accessible.description: enabled ? "打开 Codex 并跳转到此任务的对话" : "任务创建对话后可打开"
                 }
                 Item { Layout.fillWidth: true }
             }
@@ -722,9 +719,7 @@ Rectangle {
                             }
                         }
                     }
-                    ToolTip.visible: hovered
-                    ToolTip.delay: 500
-                    ToolTip.text: agent.approvalMode === "all"
+                    Accessible.description: agent.approvalMode === "all"
                         ? "自动处理应用、命令、文件和网络授权；点击切换"
                         : agent.approvalMode === "auto" ? "应用权限优先始终允许，其他授权在浮窗确认；点击切换"
                         : "在浮窗或 Codex 中确认授权；已保存的始终允许仍有效；点击切换"
@@ -759,7 +754,6 @@ Rectangle {
                     leftPadding: 0; rightPadding: 0; topPadding: 0; bottomPadding: 0
                     leftInset: 0; rightInset: 0; topInset: 0; bottomInset: 0
                     Accessible.name: hint
-                    ToolTip.visible: hovered; ToolTip.text: hint; ToolTip.delay: 650
                     background: Rectangle {
                         radius: width / 2
                         color: composerAction.down ? "#D8D8D8" : composerAction.hovered ? "#ECECEC" : "#FFFFFF"

@@ -25,6 +25,7 @@ def test_totals_use_applied_dictation_only_and_count_edit_once():
     summary = summarize_history(rows + [rows[0]], now=NOW)
     today = summary["today"]
     assert today["records"] == 5 and today["inputCharacters"] == 6
+    assert (today["dictations"], today["edits"]) == (2, 2)
     assert today["completedOperations"] == 4 and today["voiceSeconds"] == 12.5
     assert summary["total"] == today and summary["yesterday"]["records"] == 0
     assert rows == before

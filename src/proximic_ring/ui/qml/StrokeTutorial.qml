@@ -58,7 +58,6 @@ Rectangle {
                 implicitWidth: 24; implicitHeight: 24
                 focusPolicy: Qt.NoFocus; hoverEnabled: true
                 Accessible.name: "关闭基础教学"
-                ToolTip.visible: hovered; ToolTip.text: "关闭教学，可在标题栏重新打开"; ToolTip.delay: 500
                 background: Rectangle { radius: 6; color: parent.down ? "#D9DFF9" : parent.hovered ? "#EBEFFA" : "transparent" }
                 // Drawn, so it never falls back to a missing glyph.
                 contentItem: Item {

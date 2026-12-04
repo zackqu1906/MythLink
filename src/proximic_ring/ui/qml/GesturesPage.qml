@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Controls.Basic as Basic
 import QtQuick.Layouts
 import QtQuick.Window
 
@@ -105,6 +104,38 @@ UiScrollView {
     Binding { target: page.contentItem; property: "interactive"; value: false }
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
     ScrollBar.vertical.policy: ScrollBar.AlwaysOff
+    FigmaDialog {
+        id: shortcutDialog
+        objectName: "applicationShortcutDialog"
+        parent: Overlay.overlay; anchors.centerIn: parent; modal: true; focus: true
+        title: "应用快捷键"
+        width: Math.min(610, parent.width - 32); height: Math.min(650, parent.height - 40)
+        onOpened: {
+            const bundle = page.selectedApp.toLowerCase()
+            shortcuts.selectApp(bundle.includes("wechat") || bundle.includes("xinwechat") ? "wechat"
+                : bundle.includes("workbuddy") ? "workbuddy" : "codex")
+        }
+        onClosed: page.controller.appGestures.recording = false
+        contentItem: UiScrollView {
+            id: shortcutScroll; clip: true; contentWidth: availableWidth; ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ColumnLayout {
+                width: shortcutScroll.availableWidth; spacing: 14
+                AppGestureSettings {
+                    id: shortcuts; Layout.fillWidth: true
+                    service: page.controller.appGestures
+                    onWechatSetupRequested: {
+                        shortcuts.selectApp("wechat")
+                        Qt.callLater(() => shortcutScroll.contentItem.contentY = wechatGuide.y)
+                    }
+                }
+                WeChatShortcutGuide {
+                    id: wechatGuide; Layout.fillWidth: true
+                    visible: shortcutDialog.visible && shortcuts.selectedApp === "wechat"
+                    service: page.controller.appGestures
+                }
+            }
+        }
+    }
     FigmaDialog {
         id: priorityRules
         objectName: "voiceGesturePriorityRules"
@@ -317,10 +348,6 @@ UiScrollView {
         RowLayout {
             Layout.fillWidth: true; Layout.preferredHeight: 44; spacing: 16
             FigmaAction {
-                objectName: "openGestureHistoryButton"; text: "手势记录"; quiet: true
-                onClicked: page.controller.gestureHistory.show()
-            }
-            FigmaAction {
                 objectName: "globalGestureScope"; text: "全局默认"; primary: !page.applicationScope
                 Layout.preferredWidth: 120; Layout.preferredHeight: 40; font.pixelSize: 16
                 onClicked: page.applicationScope = false
@@ -382,12 +409,6 @@ UiScrollView {
                             width: 44; height: 36; padding: 0
                             checked: page.applicationScope && page.selectedApp === modelData.value
                             Accessible.name: modelData.label + "，应用手势"; Accessible.role: Accessible.PageTab
-                            Basic.ToolTip {
-                                objectName: "applicationTooltip_" + appTab.modelData.value
-                                parent: appTab; popupType: Popup.Item; y: -height - 8
-                                visible: (appTab.enabled && appTab.hovered); delay: 350; text: appTab.modelData.label
-                                focus: false; modal: false; closePolicy: Popup.NoAutoClose
-                            }
                             onClicked: page.selectApplication(modelData.value)
                             background: Rectangle { radius: 8; color: appTab.checked || appTab.down ? theme.selection : (appTab.enabled && appTab.hovered) ? theme.subtle : "transparent"; border.width: appTab.visualFocus ? 1 : 0; border.color: theme.primary }
                             contentItem: Item {
@@ -414,6 +435,11 @@ UiScrollView {
                                 text: page.catalog.busy ? "读取中…" : "刷新快捷键"
                                 enabled: !page.catalog.busy
                                 onTriggered: page.catalog.refreshMenu()
+                            }
+                            FigmaMenuItem {
+                                objectName: "applicationShortcutSettingsButton"
+                                text: "应用快捷键"; visible: page.controller.appGestures.supported
+                                onTriggered: shortcutDialog.open()
                             }
                             FigmaMenuItem {
                                 objectName: "changeApplicationPurpose"

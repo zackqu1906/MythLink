@@ -1,5 +1,5 @@
 """Real pointer navigation and the independent voice/app/global save paths."""
-from PySide6.QtCore import QObject, QPointF, Qt, QMetaObject
+from PySide6.QtCore import QObject, QPoint, QPointF, Qt, QMetaObject
 from PySide6.QtTest import QTest
 import pytest
 
@@ -22,7 +22,8 @@ def test_voice_configuration_navigation_and_voice_page_enable_state(mapping_ui):
     QTest.qWait(60)
     pointer_click(root, "openVoiceGestureSettingsButton")
     assert root.property("currentPage") == 1
-    assert find(root, "voiceGestureBindingDialog").property("visible")
+    assert root.property("settingsCategory") == "voice" and root.property("settingsAnchor") == "voicegest"
+    assert find(root, "voiceGestureSettingsCard").isVisible()
     assert find(root, "voiceFunctionGestures_start_end").property("text") == "点击、食拇捏合"
     assert find(root, "voiceFunctionGestures_confirm").property("text") == "无"
     assert find(root, "voiceFunctionGestures_end").property("text") == "无"
@@ -46,7 +47,7 @@ def choose_voice_gesture(root, action, gesture):
     QTest.qWait(30)
 
 
-def test_voice_dialog_saves_without_overwriting_global_or_application(mapping_ui):
+def test_voice_settings_save_without_overwriting_global_or_application(mapping_ui):
     c, bridge, root, catalog, _, _, add = mapping_ui
     idle(c)
     add()
@@ -77,13 +78,13 @@ def test_voice_dialog_saves_without_overwriting_global_or_application(mapping_ui
     assert catalog.bindings == before_app and dict(c.ringGestures.globalBindings) == before_global
     # Closing and reopening retains saved assignments without an extra save action.
     choose_voice_gesture(root, "send", "double-index-pinch")
-    QMetaObject.invokeMethod(find(root, "voiceGestureBindingDialog"), "close")
+    click(root, "settingsBackButton")
     QTest.qWait(100)
     click(root, "openVoiceGestureSettingsButton")
     assert find(root, "voiceFunctionGestures_send").property("text") == "双次食拇捏合"
 
 
-def test_app_tooltip_and_catalog_refresh_do_not_swallow_first_click(mapping_ui):
+def test_app_hover_has_no_tooltip_and_catalog_refresh_keeps_first_click(mapping_ui):
     _, _, root, catalog, _, _, add = mapping_ui
     other = "com.example.Other"
     add()
@@ -92,7 +93,7 @@ def test_app_tooltip_and_catalog_refresh_do_not_swallow_first_click(mapping_ui):
     first = find(root, "gestureApplication_" + BUNDLE)
     QTest.mouseMove(root, first.mapToScene(QPointF(20, 18)).toPoint())
     QTest.qWait(500)
-    assert first.findChild(QObject, "applicationTooltip_" + BUNDLE).property("visible")
+    assert first.findChild(QObject, "applicationTooltip_" + BUNDLE) is None
     second = find(root, "gestureApplication_" + other)
     point = second.mapToScene(QPointF(20, 18)).toPoint()
     QTest.mouseMove(root, point)
@@ -118,7 +119,7 @@ def test_voice_functions_replace_the_previous_gesture_and_never_appear_in_gestur
         assert [g for g in c.gestureBindings["undo"] if g] == [gesture]
     assert not c.voiceGestureAction("swipe-left")
     assert c.gestureBindings["end"] == ["index-pinch", ""]
-    QMetaObject.invokeMethod(find(root, "voiceGestureBindingDialog"), "close")
+    click(root, "settingsBackButton")
     root.setProperty("currentPage", 2)
     for app_scope in (False, True):
         if app_scope: add()
@@ -145,8 +146,12 @@ def test_voice_function_picker_has_gestures_and_keyboard_choice_auto_saves(mappi
     click(root, "openVoiceGestureSettingsButton")
     QTest.qWait(180)
     picker = find(root, "voiceFunctionGestures_send")
-    position = picker.mapToScene(QPointF())
-    assert 0 <= position.y() and position.y() + picker.height() < root.height() - 60
+    viewport = find(root, "runtimeSettingsScroll").property("contentItem")
+    if picker.mapToItem(viewport, QPointF(0, picker.height())).y() > viewport.height():
+        center = viewport.mapToScene(QPointF(viewport.width() / 2, viewport.height() / 2)).toPoint()
+        QTest.wheelEvent(root, center, QPoint(0, -120))
+        QTest.qWait(350)
+    assert 0 <= picker.mapToItem(viewport, QPointF()).y() <= viewport.height() - picker.height()
     pointer_click(root, "voiceFunctionGestures_send")
     QTest.qWait(100)
     def menu_visible():

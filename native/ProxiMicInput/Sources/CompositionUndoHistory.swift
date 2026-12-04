@@ -135,6 +135,10 @@ final class CompositionUndoHistory {
         return record
     }
 
+    func removeArchived(_ record: CompositionUndoRecord) {
+        if entries.last == record { entries.removeLast() }
+    }
+
     func undo(_ session: CompositionSession, sourceUtteranceID: String? = nil) {
         guard redoing == nil, undoing == nil else { return }
         undoing = redoEnabled && session.historyReady ? session.undoRecord(sourceUtteranceID: sourceUtteranceID) : nil

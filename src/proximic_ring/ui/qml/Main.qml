@@ -3,12 +3,13 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 import QtQuick.Window
+import "SettingsNavigation.js" as SettingsNavigation
 
 ApplicationWindow {
     id: root
-    width: 1200
-    height: 780
-    minimumWidth: 940
+    width: 1024
+    height: 690 + topPadding
+    minimumWidth: 320
     minimumHeight: 560
     readonly property bool unifiedTitlebar: Qt.platform.os === "osx"
     flags: unifiedTitlebar
@@ -91,7 +92,84 @@ ApplicationWindow {
     readonly property int hotwordPage: 9
     readonly property var pageTitles: ["我的 Ring", "听写与编辑", "手势控制", "平面触控", "历史记录", "自动锁屏", "录音", "待办", "备忘", "热词库"]
     readonly property bool voiceNotesPageActive: currentPage >= 6 && currentPage <= 8
-    readonly property int sidebarWidth: 220
+    readonly property int sidebarWidth: width <= 590 ? 58 : Math.max(152, Math.min(207, Math.round(width * 0.183333)))
+    property string settingsCategory: ""
+    property string settingsSubsection: ""
+    property string settingsAnchor: ""
+    property string lastSettingsCategory: "voice"
+    property var navigationTrail: []
+    property int routeIndex: -1
+    property bool movingRoute: false
+    function workRoute() { return {page: currentPage, category: "", subsection: "", anchor: ""} }
+    function go(route) {
+        if (routeIndex < 0) { navigationTrail = [workRoute()]; routeIndex = 0 }
+        const prev = navigationTrail[routeIndex]
+        if (prev.category === route.category && prev.subsection === route.subsection
+            && prev.page === route.page && prev.anchor === route.anchor) return
+        navigationTrail = navigationTrail.slice(0, routeIndex + 1).concat([route])
+        routeIndex = navigationTrail.length - 1
+        applyRoute(route)
+    }
+    function applyRoute(route) {
+        movingRoute = true
+        if (settingsCategory) runtimeSettingsDialog.saveCurrentEditor()
+        if (settingsCategory === "export" && route.category !== "export" && appController.exportSelection.active)
+            appController.exportSelection.cancel()
+        currentPage = route.page
+        settingsSubsection = route.subsection
+        settingsCategory = route.category
+        settingsAnchor = route.anchor
+        if (settingsCategory) {
+            if (settingsCategory !== "account" && settingsCategory !== "export") lastSettingsCategory = settingsCategory
+            if (settingsCategory === "export" && !appController.exportSelection.active)
+                startExport(route.anchor || "voice")
+            runtimeSettingsDialog.showRoute(route.anchor)
+        } else sidebar.searchText = ""
+        movingRoute = false
+    }
+    function travel(step) {
+        const target = routeIndex + step
+        if (target < 0 || target >= navigationTrail.length) return
+        routeIndex = target
+        applyRoute(navigationTrail[target])
+    }
+    function openCategory(category, anchor) {
+        if (category === "voice" && anchor === "words") {
+            showHotwordLibrary()
+            return
+        }
+        const route = SettingsNavigation.resolve(category, anchor, Qt.platform.os,
+            appController.inlineInput.windowsInputMethodSetup)
+        if (settingsCategory === route.category && settingsSubsection === route.subsection && settingsAnchor === route.anchor) {
+            runtimeSettingsDialog.showRoute(route.anchor)
+            return
+        }
+        go({page: currentPage, category: route.category, subsection: route.subsection, anchor: route.anchor})
+    }
+    function openWork(page) { go({page: page, category: "", subsection: "", anchor: ""}) }
+    function showSettingsCategory(category) {
+        if (category === "help") showPreferences(2)
+        else if (category === "gesture") openWork(2)
+        else openCategory(category)
+    }
+    function startExport(kind) {
+        const selection = appController.exportSelection
+        if (selection.active) {
+            if (selection.kind === kind) return
+            const navigating = movingRoute
+            movingRoute = true
+            selection.cancel()
+            movingRoute = navigating
+        }
+        if (kind === "gesture") appController.gestureHistory.export()
+        else appController.voiceHistoryExport.export()
+    }
+    onCurrentPageChanged: {
+        if (!movingRoute && routeIndex >= 0 && !settingsCategory) {
+            navigationTrail = navigationTrail.slice(0, routeIndex + 1).concat([workRoute()])
+            routeIndex = navigationTrail.length - 1
+        }
+    }
     // ApplicationWindow keeps content below the native traffic lights via its
     // safe-area padding; the two background surfaces extend behind them.
     background: Rectangle {
@@ -103,51 +181,28 @@ ApplicationWindow {
         }
     }
     function showVoice(history) {
-        currentPage = history ? 4 : 1
+        openWork(history ? 4 : 1)
         Qt.callLater(function() { mainPageScroll.contentItem.contentY = 0 })
     }
-    function showHotwordLibrary() {
-        currentPage = hotwordPage
-    }
+    function showHotwordLibrary() { openWork(hotwordPage) }
     function showPreferences(section) {
-        showSettingsCategory(section === 0 ? "account" : section === 2 ? "help" : "general")
-    }
-    function showSettingsCategory(category) {
-        runtimeSettingsDialog.showCategory(category)
-        runtimeSettingsDialog.open()
+        if (section === 2) { helpDialog.showCenter = false; helpDialog.open() }
+        else openCategory(section === 0 ? "account" : lastSettingsCategory)
     }
     function showBrowserSetup(browser) {
         browserExtensionSetup.browser = browser
         browserExtensionSetup.open()
     }
     function showSettings(page) {
-        if (page === 9) { currentPage = 5; return }
-        if (page === 7) {
-            runtimeSettingsDialog.close()
-            currentPage = 2
-            return
-        }
-        // Legacy service routes use the same mounted preferences page.
-        if (page === 4 || page === 5) {
-            showAdvancedSettings(page)
-            return
-        }
-        if (page === 1 || page === 3) { showSettingsCategory("audio"); return }
-        if (page === 2) { showSettingsCategory("gesture"); return }
-        if (page === 6) { showSettingsCategory("permissions"); return }
-        showPreferences(1)
-        runtimeSettingsDialog.navigate(page)
+        if (page === 7 || page === 8 || page === 12) openWork(2)
+        else if (page === 9) openCategory("autolock")
+        else if (page === 6) openCategory("permissions")
+        else if (page === 4 || page === 5) showAdvancedSettings(page)
+        else openCategory("voice", page === 2 ? "voicegest" : "capture")
     }
-    function showAdvancedSettings(section) {
-        showModelSetup(section === 4 ? "asr" : "llm")
-    }
-    function showModelSetup(kind) {
-        showSettingsCategory("advanced")
-        settingsOverview.showModelCatalog(kind)
-    }
-    function showKeyboardSettings() {
-        showSettingsCategory("keyboard")
-    }
+    function showAdvancedSettings(section) { showModelSetup(section === 5 ? "llm" : "asr") }
+    function showModelSetup(kind) { openCategory("models", kind === "llm" ? "textModel" : "asr") }
+    function showKeyboardSettings() { openCategory("keyboard") }
     property color panel: uiTheme.surface
     property color panelAlt: uiTheme.subtle
     property color border: uiTheme.line
@@ -283,27 +338,22 @@ ApplicationWindow {
         if (active) {
             appController.inlineInput.refreshInputMethodVersion()
             if (runtimeSettingsDialog.visible) appController.agent.refreshInstallation()
-            if (runtimeSettingsDialog.visible && ["keyboard", "keyboardAi"].includes(settingsOverview.expandedSection))
+            if (runtimeSettingsDialog.visible && settingsCategory === "keyboard")
                 appController.inlineInput.keyboardPreferences.refresh()
         }
     }
 
     Connections {
-        target: appController.inlineInput
-        function onKeyboardSettingsRequested() { root.showKeyboardSettings() }
-    }
-
-    Connections {
         target: appController
         function onDevicePickerRequested() {
-            root.currentPage = 0
+            root.openWork(0)
             devicePicker.open()
         }
         function onVoiceSetupRequested() {
             root.show()
             root.raise()
             root.requestActivate()
-            root.showSettingsCategory("audio")
+            root.showAdvancedSettings(4)
         }
     }
 
@@ -650,226 +700,59 @@ ApplicationWindow {
         z: -1
     }
 
-    Rectangle {
+    WorkspaceSidebar {
         id: sidebar
-        objectName: "mainSidebar"
         width: root.sidebarWidth
         anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.left: parent.left
-        readonly property bool compact: height < 575
-        readonly property bool compactNotes: compact && appController.voiceNotesNavExpanded
-        color: uiTheme.sidebar
-        ColumnLayout {
-            anchors.fill: parent; anchors.leftMargin: 20; anchors.rightMargin: 20
-            anchors.topMargin: sidebar.compact ? 16 : 24
-            anchors.bottomMargin: sidebar.compact ? 12 : 16
-            spacing: sidebar.compact ? 4 : 8
-            Image {
-                objectName: "mythlinkLogo"
-                Layout.topMargin: sidebar.compactNotes ? 2 : 8
-                Layout.bottomMargin: sidebar.compactNotes ? 8 : 16
-                Layout.preferredWidth: 168; Layout.preferredHeight: 32.6123
-                source: "../assets/figma/redesign-383-9247-brand.svg"
-                Accessible.name: "Mythlink"
-            }
-            Flickable {
-                id: navigationScroll
-                Layout.fillWidth: true; Layout.fillHeight: true
-                contentWidth: width; contentHeight: routes.implicitHeight
-                clip: true; boundsBehavior: Flickable.StopAtBounds
-                flickableDirection: Flickable.VerticalFlick
-                interactive: contentHeight > height
-                ScrollBar.vertical: PreferenceScrollBar { }
-                Column {
-                    id: routes
-                    width: navigationScroll.width
-                    spacing: sidebar.compact ? 4 : 8
-                    FigmaNavItem { objectName: "mainNav0"; width: routes.width; text: "首页"; symbol: "home"; checked: root.currentPage === 0; onClicked: root.currentPage = 0 }
-                    FigmaNavItem { objectName: "mainNav2"; width: routes.width; text: "手势控制"; symbol: "gesture"; checked: root.currentPage === 2; onClicked: root.currentPage = 2 }
-                    FigmaNavItem {
-                        objectName: "voiceNavigationGroup"
-                        width: routes.width; text: "语音输入"; symbol: "mic"
-                        disclosure: true; expanded: appController.voiceInputNavExpanded
-                        checked: !expanded && (root.currentPage === 1 || root.currentPage === 4)
-                        onClicked: appController.voiceInputNavExpanded = !expanded
-                    }
-                    Item {
-                        visible: appController.voiceInputNavExpanded
-                        width: routes.width; height: 92
-                        Column {
-                            anchors.fill: parent; spacing: 4
-                            FigmaNavItem { objectName: "mainNav1"; width: parent.width; text: "听写与编辑"; childRoute: true; checked: root.currentPage === 1; onClicked: root.showVoice(false) }
-                            FigmaNavItem { objectName: "mainNav4"; width: parent.width; text: "历史记录"; childRoute: true; checked: root.currentPage === 4; onClicked: root.showVoice(true) }
-                        }
-                        Image { source: "../assets/figma/redesign-383-9247-tree-ends-at-last-voice-child.svg" }
-                    }
-                    FigmaNavItem {
-                        objectName: "mainNav6"
-                        width: routes.width; text: "语音随记"
-                        iconAsset: "../assets/figma/icon-book.svg"
-                        disclosure: true; expanded: appController.voiceNotesNavExpanded
-                        busy: !!(voiceNotesPage.notes && voiceNotesPage.notes.syncing)
-                        Accessible.description: busy ? "正在同步戒指录音" : ""
-                        checked: root.voiceNotesPageActive && !expanded
-                        onClicked: {
-                            appController.voiceNotesNavExpanded = !expanded
-                            if (appController.voiceNotesNavExpanded && !root.voiceNotesPageActive) {
-                                root.currentPage = 7
-                            }
-                        }
-                    }
-                    Item {
-                        id: noteRoutes
-                        readonly property int rowHeight: sidebar.compact ? 36 : 44
-                        visible: appController.voiceNotesNavExpanded
-                        width: routes.width; height: noteLinks.implicitHeight
-                        Column {
-                            id: noteLinks
-                            width: parent.width; spacing: 4
-                            Repeater {
-                                model: [
-                                    { name: "voiceNotesNavTodo", page: 7 },
-                                    { name: "voiceNotesNavMemo", page: 8 },
-                                    { name: "voiceNotesNavRecordings", page: 6 }
-                                ]
-                                FigmaNavItem {
-                                    required property var modelData
-                                    objectName: modelData.name
-                                    width: parent.width; height: noteRoutes.rowHeight
-                                    text: root.pageTitles[modelData.page]; childRoute: true
-                                    checked: root.currentPage === modelData.page
-                                    onClicked: root.currentPage = modelData.page
-                                    Rectangle { x: 22; anchors.verticalCenter: parent.verticalCenter; width: 12; height: 1; color: "#A7AFBF" }
-                                }
-                            }
-                        }
-                        Rectangle { x: 22; y: 4; width: 1; height: parent.height - noteRoutes.rowHeight / 2 - y; color: "#A7AFBF" }
-                    }
-                    FigmaNavItem {
-                        objectName: "hotwordNavigationEntry"
-                        width: routes.width; text: "热词库"
-                        iconAsset: "../assets/figma/icon-vocabulary.svg"
-                        checked: root.currentPage === root.hotwordPage
-                        onClicked: root.showHotwordLibrary()
-                    }
-                    FigmaNavItem { objectName: "mainNav3"; width: routes.width; text: "平面触控"; symbol: "pointer"; checked: root.currentPage === 3; onClicked: root.currentPage = 3 }
-                    FigmaNavItem { objectName: "mainNav5"; width: routes.width; text: "自动锁屏"; symbol: "lock"; checked: root.currentPage === 5; onClicked: root.currentPage = 5 }
-                }
-            }
-            Item {
-                objectName: "sidebarUtilityBar"
-                Layout.fillWidth: true; Layout.preferredHeight: 44
-                Rectangle { anchors.top: parent.top; width: parent.width; height: 1; color: uiTheme.line }
-                FigmaAction {
-                    objectName: "sidebarAccountButton"; symbol: "account"; quiet: true
-                    anchors.left: parent.left; anchors.leftMargin: 6
-                    width: 32; height: 44
-                    topInset: 6; bottomInset: 6
-                    Accessible.name: "账户"; onClicked: root.showPreferences(0)
-                }
-                Row {
-                    anchors.right: parent.right; anchors.rightMargin: 6; height: 44; spacing: 0
-                    FigmaAction { objectName: "runtimeSettingsButton"; symbol: "settings"; quiet: true; width: 32; height: 44; topInset: 6; bottomInset: 6; Accessible.name: "设置"; onClicked: root.showPreferences(1) }
-                    FigmaAction { objectName: "helpButton"; symbol: "help"; quiet: true; width: 32; height: 44; topInset: 6; bottomInset: 6; Accessible.name: "帮助"; onClicked: root.showPreferences(2) }
-                }
-            }
-        }
+        profile: appController.localProfile; page: root.currentPage; category: root.settingsCategory
+        speechControlMode: appController.speechControlMode
+        keyboardAvailable: appController.inlineInput.keyboardSettingsAvailable
+        windowsInputMethodSetup: appController.inlineInput.windowsInputMethodSetup
+        expanded: appController.voiceInputNavExpanded
+        onVoiceExpansionRequested: expanded => appController.voiceInputNavExpanded = expanded
+        notesExpanded: appController.voiceNotesNavExpanded
+        onNotesExpansionRequested: expanded => appController.voiceNotesNavExpanded = expanded
+        notesSyncing: !!(voiceNotesPage.notes && voiceNotesPage.notes.syncing)
+        onNavigate: page => root.openWork(page)
+        onPreferences: (category, anchor) => root.openCategory(category, anchor)
+        onHelpRequested: root.showPreferences(2)
     }
 
     Item {
         id: workspace
+        visible: !root.settingsCategory
         anchors.left: sidebar.right; anchors.right: parent.right
         anchors.top: parent.top; anchors.bottom: parent.bottom
-        anchors.leftMargin: 24
-        anchors.rightMargin: 24
+        anchors.leftMargin: root.width < 600 ? 12 : 16
+        anchors.rightMargin: anchors.leftMargin
         Item {
             id: pageHeader
             objectName: "mainPageHeader"
             anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
-            height: (root.currentPage === 1 || root.currentPage === 2) ? 104 - root.topPadding : 76
+            height: root.currentPage === 0 ? 62 : 75
             Column {
                 anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
-                anchors.verticalCenterOffset: (root.currentPage === 1 || root.currentPage === 2) ? 2 - root.topPadding / 2 : 0
-                width: Math.max(200, parent.width - 220); spacing: 0
-                Label { height: (root.currentPage === 1 || root.currentPage === 2) ? 36 : implicitHeight; verticalAlignment: Text.AlignVCenter; text: root.pageTitles[root.currentPage]; color: uiTheme.text; font.pixelSize: 28; font.weight: Font.Bold }
+                anchors.verticalCenterOffset: 0
+                width: Math.max(55, parent.width - (deviceEntry.visible ? deviceEntry.width + 6 : 0)); spacing: 0
+                Label { height: (root.currentPage === 1 || root.currentPage === 2) ? 36 : implicitHeight; verticalAlignment: Text.AlignVCenter; text: root.pageTitles[root.currentPage]; color: uiTheme.text; font.pixelSize: 26; font.weight: Font.Bold }
                 Label {
-                    visible: root.currentPage > 0 && root.currentPage < 6
+                    visible: root.currentPage !== 0 && !root.voiceNotesPageActive && root.currentPage !== root.hotwordPage
                     height: (root.currentPage === 1 || root.currentPage === 2) ? 24 : implicitHeight
                     verticalAlignment: Text.AlignVCenter
                     width: parent.width; elide: Text.ElideRight
-                    text: root.currentPage === 2 ? "为不同场景配置戒指手势" : root.currentPage === 1 ? "语音手势与输入测试" : root.currentPage === 3 ? "光标偏好调节，笔画输入测试" : root.currentPage === 4 ? "查找听写与修改的结果" : root.currentPage === 5 ? "离开后锁屏，使用所选手势解锁" : "查看手势与应用操作的对应关系"
-                    color: uiTheme.muted; font.pixelSize: (root.currentPage === 1 || root.currentPage === 2) ? 16 : 14
-                }
-            }
-            FigmaAction {
-                objectName: "accountEntryButton"
-                visible: root.currentPage === 0
-                anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
-                width: 212; height: 48; quiet: true; leftPadding: 0; rightPadding: 0
-                Accessible.name: appController.localProfile.signedIn ? "查看账户" : "登录"
-                onClicked: root.showPreferences(0)
-                contentItem: RowLayout {
-                    spacing: 8
-                    Column {
-                        Layout.preferredWidth: 164; Layout.alignment: Qt.AlignVCenter; spacing: 0
-                        Label {
-                            objectName: "accountHeaderName"
-                            width: parent.width; height: 24
-                            text: appController.localProfile.signedIn ? (appController.localProfile.displayName || "我的账户") : "登录"
-                            font.family: uiTheme.family; font.pixelSize: 16; font.weight: Font.Medium
-                            color: uiTheme.text; horizontalAlignment: Text.AlignRight; verticalAlignment: Text.AlignVCenter
-                            elide: Text.ElideRight; textFormat: Text.PlainText
-                        }
-                        Label {
-                            objectName: "accountHeaderEmail"
-                            width: parent.width; height: 22
-                            text: appController.localProfile.signedIn ? (appController.localProfile.email || "未填写邮箱") : "填写用户名和邮箱"
-                            font.family: uiTheme.family; font.pixelSize: 14; font.weight: Font.Normal
-                            color: uiTheme.muted; horizontalAlignment: Text.AlignRight; verticalAlignment: Text.AlignVCenter
-                            elide: Text.ElideRight; textFormat: Text.PlainText
-                        }
-                    }
-                    Image { Layout.preferredWidth: 40; Layout.preferredHeight: 40; source: "../assets/figma/redesign-383-9247-generic-avatar.svg" }
+                    text: root.currentPage === 2 ? "为不同场景配置戒指手势" : root.currentPage === 1 ? "设置语音识别、查看语音手势并练习输入" : root.currentPage === 3 ? "光标偏好调节，笔画输入测试" : root.currentPage === 4 ? "查找听写与修改的结果" : root.currentPage === 5 ? "离开后锁屏，使用所选手势解锁" : "查看手势与应用操作的对应关系"
+                    color: uiTheme.muted; font.pixelSize: 13
                 }
             }
             FigmaAction {
                 id: deviceEntry
                 objectName: "headerDeviceEntry"
-                visible: root.currentPage !== 0 && root.currentPage !== root.hotwordPage
+                visible: root.currentPage !== 0
                 anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
-                anchors.verticalCenterOffset: (root.currentPage === 1 || root.currentPage === 2) ? 2 - root.topPadding / 2 : 0
-                implicitWidth: (root.currentPage === 1 || root.currentPage === 2) ? 208 : Math.max(129, implicitContentWidth + leftPadding + rightPadding)
-                implicitHeight: (root.currentPage === 1 || root.currentPage === 2) ? 48 : 36
-                font.pixelSize: (root.currentPage === 1 || root.currentPage === 2) ? 14 : 16
-                font.weight: (root.currentPage === 1 || root.currentPage === 2) ? Font.Normal : Font.Medium
-                leftPadding: (root.currentPage === 1 || root.currentPage === 2) ? 12 : 20
-                symbol: "ring"; navigation: true; quiet: true
+                symbol: "ring"; navigation: true; font.pixelSize: 12; implicitHeight: 32
                 text: (appController.deviceName || "Ring") + "  " + appController.connectionInfo.shortLabel
-                ToolTip.visible: hovered
-                ToolTip.text: appController.connectionInfo.detail
-                onClicked: root.currentPage = 0
-                contentItem: RowLayout {
-                    spacing: (root.currentPage === 1 || root.currentPage === 2) ? 12 : 4
-                    FigmaIcon { symbol: "ring"; Layout.preferredWidth: 20; Layout.preferredHeight: 20 }
-                    RowLayout {
-                        Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 6
-                        Label {
-                            Layout.fillWidth: root.currentPage !== 1 && root.currentPage !== 2; Layout.minimumWidth: 0
-                            text: (root.currentPage === 1 || root.currentPage === 2) ? (appController.deviceName || "Ring") : deviceEntry.text
-                            font.family: deviceEntry.font.family; font.pixelSize: deviceEntry.font.pixelSize; font.weight: Font.Medium
-                            color: (root.currentPage === 1 || root.currentPage === 2) ? uiTheme.text : uiTheme.muted
-                            horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
-                        }
-                        Label {
-                            visible: (root.currentPage === 1 || root.currentPage === 2); Layout.fillWidth: true
-                            objectName: "headerConnectionStatus"
-                            text: appController.connectionInfo.shortLabel
-                            Layout.minimumWidth: implicitWidth
-                            elide: Text.ElideRight
-                            font.family: uiTheme.family; font.pixelSize: 14; color: uiTheme.muted
-                        }
-                    }
-                    FigmaIcon { symbol: "chevron-right"; Layout.preferredWidth: 16; Layout.preferredHeight: 16 }
-                }
+                Accessible.description: appController.connectionInfo.detail
+                onClicked: deviceStatus.open()
             }
         }
 
@@ -928,8 +811,17 @@ ApplicationWindow {
         controller: appController
         onHomeRequested: root.currentPage = 0
         onHistoryRequested: root.showVoice(true)
+        onSettingsRequested: anchor => root.openCategory("voice", anchor)
         onHotwordLibraryRequested: root.showHotwordLibrary()
         onTutorialRequested: tutorialPreview.open()
+    }
+
+    LockPage {
+        parent: pageBody; anchors.fill: parent
+        visible: root.currentPage === 5
+        controller: appController
+        onSettingsRequested: root.openCategory("permissions")
+        onAdvancedRequested: anchor => root.openCategory("autolock", anchor)
     }
 
     HotwordSettings {
@@ -941,19 +833,12 @@ ApplicationWindow {
         voiceBiasAvailable: appController.voiceHotwordBiasAvailable
     }
 
-    LockPage {
-        parent: pageBody; anchors.fill: parent
-        visible: root.currentPage === 5
-        controller: appController
-        onSettingsRequested: root.showSettings(6)
-    }
-
     VoiceNotesPage {
         id: voiceNotesPage
         parent: pageBody; anchors.fill: parent
         visible: root.currentPage === 6
         notes: appController.voiceNotes || null
-        onModelSettingsRequested: root.showSettingsCategory("notes")
+        onModelSettingsRequested: root.openCategory("notes")
     }
 
     VoiceMemosPage {
@@ -962,311 +847,75 @@ ApplicationWindow {
         showTodos: root.currentPage === 7
         notes: voiceNotesPage.notes
         onSourceRequested: noteId => {
-            root.currentPage = 6
+            root.openWork(6)
             voiceNotesPage.openSource(noteId)
         }
     }
 
-        PreferencesDialog {
-            id: runtimeSettingsDialog
-            objectName: "runtimeSettingsDialog"
-            property int currentPage: 0
-            property bool helpCenterOpen: false
-            categories: [
-                { key: "account", text: "账户", icon: "account", objectName: "preferencesNav0" },
-                { key: "general", text: "通用", icon: "preference-settings", objectName: "preferencesNav1" },
-                { key: "audio", text: "语音", icon: "mic", objectName: "settingsAudioEntry" },
-                { key: "keyboard", text: "键盘输入", icon: "keyboard", objectName: "settingsKeyboardInputEntry",
-                    available: appController.inlineInput.keyboardSettingsAvailable },
-                { key: "gesture", text: "手势", icon: "gesture", objectName: "settingsGesturesEntry" },
-                { key: "advanced", text: "模型", icon: "models", objectName: "advancedSettingsButton" },
-                { key: "agent", text: "Agent", icon: "operation", objectName: "settingsAgentEntry" },
-                { key: "devices", text: "设备与权限", icon: "lock", objectName: "settingsPermissionsEntry" },
-                { key: "records", text: "记录与导出", icon: "history", objectName: "settingsRecordsEntry" },
-                { key: "help", text: "帮助", icon: "preference-help", objectName: "preferencesNav2" }
-            ]
-            selectedCategory: section === 0 ? "account" : section === 2 ? "help"
-                : settingsOverview.sidebarCategory
-            title: {
-                if (section === 0) return accountPage.title
-                if (section === 1 && currentPage === 7) return "应用快捷键"
-                if (section === 1 && currentPage === 8) return "微信快捷键设置"
-                return categories.find(category => category.key === selectedCategory)?.text || "设置"
-            }
-            section: 1
-            showBack: section === 1 && (currentPage === 7 || currentPage === 8)
-            backObjectName: "settingsBackButton"
-            closeObjectName: "settingsApplyButton"
-            onBackRequested: goBack()
-            onCloseRequested: applyAndClose()
-            onCategoryRequested: category => {
-                if (section === 1 && currentPage === 0 && selectedCategory === category) return
-                showCategory(category)
-            }
-            onClosed: {
-                appController.appGestures.recording = false
-                appController.inlineInput.permissions.cancelScreenPreview()
-            }
-            onAboutToHide: saveCurrentEditor()
 
-            onOpened: {
-                if (section === 0) accountPage.focusEditor()
-                refreshStatus()
-            }
-            function refreshStatus() {
-                appController.agent.refreshInstallation()
-                appController.startup.refresh()
-                appController.refreshMicrophones()
-                appController.inlineInput.refreshInputMethodVersion()
-                appController.inlineInput.permissions.refresh()
-                appController.inlineInput.permissions.refreshScreenRecording()
-            }
-            function showSection(nextSection) {
-                if (opened && section === nextSection) return
-                saveCurrentEditor()
-                appController.appGestures.recording = false
-                appController.inlineInput.permissions.cancelScreenPreview()
-                helpCenterOpen = false
-                section = nextSection
-                if (section === 0) {
-                    accountPage.resetDraft()
-                    if (visible) accountPage.focusEditor()
-                } else if (section === 1 && visible) refreshStatus()
-            }
-            function showCategory(category) {
-                if (category === "account" || category === "help") {
-                    showSection(category === "account" ? 0 : 2)
-                    helpCenterOpen = false
-                    return
-                }
-                const subsection = settingsOverview.defaultSubsectionFor(category)
-                const page = subsection === "gesture" ? 2 : 0
-                if (section === 1 && settingsOverview.expandedSection === subsection && currentPage === page) return
-                showSection(1)
-                navigate(page)
-                settingsOverview.expandedSection = subsection
-                if (subsection === "permissions" && Qt.platform.os === "osx")
-                    appController.inlineInput.permissions.refreshScreenRecording()
-            }
-            closePolicy: Popup.CloseOnEscape
-            function navigate(page) {
-                // A ScrollView is a focus scope and can retain its editor's
-                // focus. Focus the plain container so pending edits are saved.
-                saveCurrentEditor()
-                appController.appGestures.recording = false
-                appController.inlineInput.permissions.cancelScreenPreview()
-                currentPage = page
-                Qt.callLater(function() { runtimeSettingsScroll.contentItem.contentY = 0 })
-            }
-            function goBack() {
-                if (currentPage === 0) close()
-                else if (currentPage === 7) close()
-                else navigate(currentPage === 8 ? 7 : 0)
-            }
-
-            function applyAndClose() {
-                // Move focus away from the active editor first so its
-                // onEditingFinished/onActiveFocusChanged handler persists the value.
-                saveCurrentEditor()
-                Qt.callLater(function() { runtimeSettingsDialog.close() })
-            }
-            function saveCurrentEditor() {
-                settingsContent.forceActiveFocus(Qt.OtherFocusReason)
-            }
-
-            contentItem: Item {
-                id: settingsContent
-                AccountPreferencesPage {
-                    id: accountPage
-                    anchors.fill: parent
-                    visible: runtimeSettingsDialog.section === 0
-                    profile: appController.localProfile
-                    onCloseRequested: runtimeSettingsDialog.close()
-                }
-                HelpPreferencesPage {
-                    anchors.fill: parent
-                    visible: runtimeSettingsDialog.section === 2 && !runtimeSettingsDialog.helpCenterOpen
-                    appVersion: appController.appVersion
-                    onTutorialRequested: { runtimeSettingsDialog.close(); tutorialPreview.open() }
-                    onHelpCenterRequested: runtimeSettingsDialog.helpCenterOpen = true
-                    onReleaseNotesRequested: releaseNotesDialog.open()
-                }
-                HelpCenterPage {
-                    anchors.fill: parent
-                    visible: runtimeSettingsDialog.section === 2 && runtimeSettingsDialog.helpCenterOpen
-                    onBackRequested: runtimeSettingsDialog.helpCenterOpen = false
-                }
-                UiScrollView {
-                    id: runtimeSettingsScroll
-                    objectName: "runtimeSettingsScroll"
-                    anchors.fill: parent
-                    visible: runtimeSettingsDialog.section === 1
-                    clip: true
-                    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-                    ScrollBar.vertical: PreferenceScrollBar {
-                        parent: runtimeSettingsDialog.background
-                        visible: runtimeSettingsDialog.section === 1 && size < 1
-                        x: runtimeSettingsDialog.width - 13; y: runtimeSettingsDialog.topPadding
-                        height: runtimeSettingsScroll.height
-                    }
-                    ColumnLayout {
-                        width: runtimeSettingsScroll.availableWidth
-                        spacing: 14
-                        SettingsOverview {
-                            id: settingsOverview
-                            onResetScrollRequested: Qt.callLater(function() { runtimeSettingsScroll.contentItem.contentY = 0 })
-                            objectName: "settingsPage0"
-                            Layout.fillWidth: true
-                            Layout.rightMargin: 12
-                            visible: runtimeSettingsDialog.currentPage === 0
-                            controller: appController
-                            onSubsectionRequested: subsection => runtimeSettingsDialog.showCategory(subsection)
-                            onBrowserSetupRequested: function(browser) { root.showBrowserSetup(browser) }
-                            onDetailRequested: function(page) {
-                                if (page === 12) { runtimeSettingsDialog.close(); root.currentPage = 2 }
-                                else if (page === 9) { runtimeSettingsDialog.close(); root.currentPage = 5 }
-                                else if (page === 10) {
-                                    runtimeSettingsDialog.close()
-                                    root.showVoice(true)
-                                }
-                                else runtimeSettingsDialog.navigate(page)
-                            }
-                            onModelSetupRequested: kind => root.showModelSetup(kind)
-                            onHotwordLibraryRequested: {
-                                runtimeSettingsDialog.close()
-                                root.showHotwordLibrary()
-                            }
-                            onGpuSetupRequested: gpuInstallDialog.open()
-                            onLogRequested: { runtimeSettingsDialog.saveCurrentEditor(); runtimeLogDialog.open() }
-                            onVoiceHistoryRequested: { runtimeSettingsDialog.applyAndClose(); root.currentPage = 4 }
-                        }
-                        ProximitySettings {
-                            objectName: "settingsPage9"
-                            Layout.fillWidth: true; Layout.leftMargin: 28; Layout.rightMargin: 28
-                            Layout.topMargin: 24; Layout.bottomMargin: 28
-                            visible: runtimeSettingsDialog.currentPage === 9
-                            controller: appController.proximity
-                            host: appController
-                        }
-                        ColumnLayout {
-                            objectName: "settingsPage2"
-                            Layout.fillWidth: true
-                            Layout.topMargin: 24; Layout.bottomMargin: 28
-                            visible: runtimeSettingsDialog.currentPage === 2
-                            spacing: 18
-                            Label {
-                                objectName: "ringGestureModeLabel"
-                                Layout.fillWidth: true; Layout.leftMargin: 28; Layout.rightMargin: 28
-                                text: "按输入焦点自动分配手势"
-                                      + "\n提示、窗口选择与页面滚动的手势在“手势控制 → 全局默认”中配置。"
-                                      + "\n输入焦点仅影响与输入功能冲突的手势；其余手势按应用优先、全局兜底执行。"
-                                      + "\n配置的开始手势沿用现有输入法启动入口；润色操作仅写回本句，不发送。"
-                                      + "\n录音中润色：定稿后润色，撤销时撤回整句；听写后润色：撤销时先还原听写。"
-                                color: root.textMuted; font.pixelSize: 12; wrapMode: Text.Wrap
-                            }
-                            SettingsFormRow {
-                                Layout.fillWidth: true; Layout.leftMargin: 28; Layout.rightMargin: 28
-                                visible: appController.appGestures.supported
-                                title: "应用手势"
-                                description: "添加应用后配置专属手势；未配置的应用使用全局配置"
-                                FigmaAction {
-                                    objectName: "openAppGestureSettingsButton"
-                                    Layout.alignment: Qt.AlignRight
-                                    text: "设置快捷键"
-                                    onClicked: {
-                                        if (Qt.platform.os === "windows") {
-                                            runtimeSettingsDialog.close()
-                                            root.currentPage = 2
-                                        } else root.showSettings(7)
-                                    }
-                                }
-                            }
-
-                            SettingsSectionHeader {
-                                Layout.fillWidth: true; Layout.leftMargin: 28; Layout.rightMargin: 28
-                                objectName: "gestureSettingsSection"
-                                title: "听写手势"
-                                badge: "即时生效"
-                                accent: "#16875C"
-                            }
-                            Label {
-                                Layout.fillWidth: true; Layout.leftMargin: 28; Layout.rightMargin: 28
-                                text: "每个手势可选择任意语音操作，同一功能可绑定多个手势。语音绑定在语音页的「配置手势」中统一配置，手势页只读显示，修改后自动保存。"
-                                color: root.textMuted; font.pixelSize: 11; wrapMode: Text.Wrap
-                            }
-                            FigmaAction {
-                                objectName: "configureGlobalVoiceGesturesButton"
-                                Layout.leftMargin: 28; text: "配置语音手势"
-                                onClicked: { runtimeSettingsDialog.close(); root.showVoice(false); mainPageScroll.configureGestures() }
-                            }
-                            ColumnLayout {
-                                Layout.fillWidth: true; Layout.leftMargin: 28; Layout.rightMargin: 28
-                                visible: appController.appGestures.supported
-                                Label { text: "切入 Mythlink"; color: root.textMain }
-                                SettingsSelect {
-                                    id: inputSourceGestureSelector
-                                    objectName: "inputSourceGestureSelector"
-                                    Layout.fillWidth: true
-                                    model: appController.appGestures.inputSourceOptions
-                                    textRole: "label"; valueRole: "value"
-                                    readonly property int selectedIndex: {
-                                        var options = appController.appGestures.inputSourceOptions
-                                        for (var i = 0; i < options.length; ++i)
-                                            if (options[i].value === appController.appGestures.inputSourceGesture) return i
-                                        return 0
-                                    }
-                                    currentIndex: selectedIndex
-                                    onActivated: {
-                                        appController.appGestures.setInputSourceGesture(currentValue)
-                                        currentIndex = Qt.binding(function() { return inputSourceGestureSelector.selectedIndex })
-                                    }
-                                }
-                                Label {
-                                    Layout.fillWidth: true
-                                    text: "默认未绑定，可自行选择空闲手势。此操作只切换输入法，不开始听写；暂停语音识别时也可用。语音开始手势自动切换并开始听写不受此设置影响。"
-                                    color: root.textMuted; font.pixelSize: 11; wrapMode: Text.Wrap
-                                }
-                            }
-                            UiNotice {
-                                objectName: "gestureSettingsErrorLabel"
-                                Layout.fillWidth: true; Layout.leftMargin: 28; Layout.rightMargin: 28
-                                visible: appController.gestureSettingsError.length > 0
-                                text: appController.gestureSettingsError
-                                font.pixelSize: 12; wrapMode: Text.Wrap
-                            }
-
-
-
-                        }
-                        ColumnLayout {
-                            objectName: "settingsPage7"
-                            Layout.fillWidth: true
-                            Layout.topMargin: 24; Layout.bottomMargin: 28
-                            visible: runtimeSettingsDialog.currentPage === 7
-                            spacing: 18
-                            AppGestureSettings {
-                                id: appGestureSettings
-                                Layout.fillWidth: true; Layout.leftMargin: 28; Layout.rightMargin: 28
-                                service: appController.appGestures
-                                onWechatSetupRequested: runtimeSettingsDialog.navigate(8)
-                            }
-                        }
-                        ColumnLayout {
-                            objectName: "settingsPage8"
-                            Layout.fillWidth: true
-                            Layout.topMargin: 24; Layout.bottomMargin: 28
-                            visible: runtimeSettingsDialog.currentPage === 8
-                            spacing: 18
-                            WeChatShortcutGuide {
-                                Layout.fillWidth: true; Layout.leftMargin: 28; Layout.rightMargin: 28
-                                service: appController.appGestures
-                            }
-                        }
-                    }
-                }
-            }
-
+    WorkspaceSettings {
+        id: runtimeSettingsDialog
+        objectName: "runtimeSettingsDialog"
+        anchors.left: sidebar.right; anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: parent.bottom
+        visible: root.settingsCategory.length > 0
+        controller: appController; category: root.settingsCategory; subsection: root.settingsSubsection
+        canGoBack: root.routeIndex > 0; canGoForward: root.routeIndex + 1 < root.navigationTrail.length
+        onBackRequested: root.travel(-1)
+        onForwardRequested: root.travel(1)
+        onLeaveRequested: root.openWork(root.currentPage)
+        onVoiceHistoryRequested: root.openWork(4)
+        onLogRequested: runtimeLogDialog.open()
+        onGpuSetupRequested: gpuInstallDialog.open()
+        onBrowserSetupRequested: browser => root.showBrowserSetup(browser)
+        onSubsectionRequested: key => root.openCategory(key)
+        onModelSetupRequested: kind => root.showModelSetup(kind)
+        onHotwordLibraryRequested: root.showHotwordLibrary()
+        onExportRequested: kind => root.startExport(kind)
+    }
+    Connections {
+        target: appController.inlineInput
+        function onKeyboardSettingsRequested() { root.showKeyboardSettings() }
+    }
+    Connections {
+        target: appController.exportSelection
+        function onChanged() {
+            const selection = appController.exportSelection
+            if (root.movingRoute || selection.kind === "diagnostic") return
+            if (selection.active && root.settingsCategory === "export") {
+                const trail = root.navigationTrail.slice()
+                trail[root.routeIndex] = {page: root.currentPage, category: "export", subsection: "", anchor: selection.kind}
+                root.navigationTrail = trail
+                root.settingsAnchor = selection.kind
+            } else if (selection.active) root.openCategory("export", selection.kind)
+            else if (root.settingsCategory === "export") root.travel(-1)
         }
+    }
+    FigmaDialog {
+        id: helpDialog
+        property bool showCenter: false
+        title: showCenter ? "帮助中心" : "帮助与关于"
+        parent: Overlay.overlay; anchors.centerIn: parent; modal: true
+        width: Math.min(560, parent.width-24); height: Math.min(560,parent.height-30)
+        contentItem: Item {
+            HelpPreferencesPage {
+                anchors.fill: parent; visible: !helpDialog.showCenter; appVersion: appController.appVersion
+                onTutorialRequested: { helpDialog.close(); tutorialPreview.open() }
+                onHelpCenterRequested: helpDialog.showCenter = true
+                onReleaseNotesRequested: releaseNotesDialog.open()
+            }
+            HelpCenterPage { anchors.fill: parent; visible: helpDialog.showCenter; onBackRequested: helpDialog.showCenter = false }
+        }
+    }
+    FigmaDialog {
+        id: deviceStatus
+        title: "我的设备"; parent: Overlay.overlay; anchors.centerIn: parent; modal: true
+        width: Math.min(420,parent.width-24)
+        contentItem: ColumnLayout {
+            Label { text: (appController.deviceName || "Ring") + "  " + appController.connectionInfo.shortLabel; font.pixelSize: 17; color: uiTheme.text }
+            Label { Layout.fillWidth: true; text: appController.connectionInfo.detail; wrapMode: Text.Wrap; color: uiTheme.muted }
+            FigmaAction { text: "查看设备"; onClicked: { deviceStatus.close(); root.openWork(0) } }
+        }
+    }
 
     Window {
         objectName: "appGestureNotice"

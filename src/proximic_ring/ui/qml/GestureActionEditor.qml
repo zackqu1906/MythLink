@@ -200,9 +200,7 @@ Rectangle {
             hoverEnabled: enabled; padding: 16; topPadding: 0; bottomPadding: 0
             topInset: 0; bottomInset: 0
             Accessible.name: "选择手势映射"
-            ToolTip.visible: (enabled && hovered) && Boolean(editor.saved)
-            ToolTip.delay: 450
-            ToolTip.text: {
+            Accessible.description: {
                 var action = editor.saved
                 return action ? action.label + (editor.actionHint(action) ? " · " + editor.actionHint(action) : "") + "\n" + editor.actionDescription(action) : ""
             }
@@ -277,8 +275,6 @@ Rectangle {
                             opacity: enabled ? 1 : 0.45
                             checked: editor.isChosen(modelData)
                             Accessible.name: modelData.label + " " + editor.actionHint(modelData) + " " + editor.actionDescription(modelData)
-                            ToolTip.visible: (enabled && hovered); ToolTip.delay:450
-                            ToolTip.text: modelData.label + (editor.actionHint(modelData) ? " · " + editor.actionHint(modelData) : "") + "\n" + editor.actionDescription(modelData)
                             onClicked: {
                                 if (modelData.category) { search.text = ""; editor.category = modelData.category }
                                 else editor.choose(modelData.id)
@@ -343,7 +339,6 @@ Rectangle {
             objectName:"undoMenuMappingButton"; Layout.preferredWidth:140; Layout.preferredHeight:40
             font.pixelSize:16; text:"撤销上一步"
             enabled: editor.history.canUndo && editor.history.contextKey === editor.contextKey
-            ToolTip.visible: (enabled && hovered); ToolTip.text: "撤销当前手势最近一次修改，不会恢复默认配置。"
             onClicked: editor.undoLastChange()
         }
         Label {

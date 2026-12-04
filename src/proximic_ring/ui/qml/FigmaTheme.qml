@@ -2,6 +2,9 @@ import QtQuick
 
 // 1022 MythLink: desktop foundations. Shared by the workbench and gesture workspace.
 QtObject {
+    readonly property int sectionTitleSize: 15
+    readonly property int bodySize: 14
+    readonly property int captionSize: 12
     readonly property color background: "#FFFFFF"
     readonly property color sidebar: "#EEF1F7"
     readonly property color surface: "#FCFCFE"
@@ -13,6 +16,8 @@ QtObject {
     readonly property color selection: "#D9DFF9"
     readonly property color text: "#11151C"
     readonly property color muted: "#59616D"
+    readonly property color settingsInk: "#545454"
+    readonly property color settingsSurface: "#ECECEC"
     readonly property color placeholder: "#A7AFBF"
     readonly property color success: "#16703F"
     readonly property color warning: "#76520B"

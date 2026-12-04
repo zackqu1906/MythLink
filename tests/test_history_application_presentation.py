@@ -65,8 +65,9 @@ def test_filters_use_display_names_but_preserve_stored_ids(known_application):
             dict(interactionId='two', application='unknown.missing.appid', text='邮件')]
     source = _VoiceHistoryListModel(rows)
     proxy = VoiceHistoryFilter(source)
-    assert {'value': 'com.example.editor', 'label': '文本编辑'} in proxy.applicationOptions
-    assert {'value': 'unknown.missing.appid', 'label': '未识别应用'} in proxy.applicationOptions
+    assert dict(value='com.example.editor', label='文本编辑', bundle='com.example.editor',
+                path='/Applications/Editor.app') in proxy.applicationOptions
+    assert dict(value='unknown.missing.appid', label='未识别应用', bundle='', path='') in proxy.applicationOptions
     for term in ['文本编辑', 'com.example.editor']:
         proxy.searchText = term
         assert proxy.count == 1
@@ -75,6 +76,75 @@ def test_filters_use_display_names_but_preserve_stored_ids(known_application):
     proxy.applicationFilter = 'com.example.editor'
     assert proxy.count == 1
     assert source.data(source.index(0, 0), source.ENTRY_ROLE)['application'] == 'com.example.editor'
+
+
+@pytest.mark.parametrize('width', [940, 1200])
+def test_history_application_menu_shows_full_names_and_leading_icons(inline_ui, width):
+    from PySide6.QtCore import QMetaObject, QObject, QPointF, Qt
+    from PySide6.QtQml import QQmlExpression, qmlContext
+    from PySide6.QtTest import QTest
+    from test_ui_shell import visual_child
+    from test_ui_voice_page import seed_history
+
+    controller, _, _, root, _ = inline_ui
+    long_name = 'Example Studio Editor for Collaborative Development and International Research Teams'
+    apps = [long_name, 'com.proximic.voice', *(f'工具 {i:02}' for i in range(20))]
+    base = seed_history(controller)[0]
+    controller._voice_history_entries = [dict(base, application=app, interactionId=str(i)) for i, app in enumerate(apps)]
+    controller.voiceHistoryChanged.emit()
+    root.resize(width, 700)
+    root.setProperty('currentPage', 4)
+    root.show()
+    QTest.qWait(100)
+    control = root.findChild(QObject, 'voiceHistoryApplicationFilter')
+    def click(item):
+        QTest.mouseClick(root, Qt.LeftButton, Qt.NoModifier, item.mapToScene(item.boundingRect().center()).toPoint())
+
+    click(control)
+    QTest.qWait(100)
+    expression = QQmlExpression(qmlContext(control), control, 'popup.contentItem')
+    view, _ = expression.evaluate()
+    assert view.isVisible() and view.property('count') == len(apps) + 1
+    rows = view.property('contentItem').childItems()
+    row = next(r for r in rows if r.property('text') == long_name)
+    def text_items(item):
+        for child in item.childItems():
+            if child.property('text') == long_name and child.property('truncated') is not None:
+                yield child
+            yield from text_items(child)
+    label = next(text_items(row))
+    assert not label.property('truncated'), f'{long_name} truncated to {label.width():.0f} px'
+    assert label.property('lineCount') > 1
+    assert label.mapToItem(row, QPointF(0, label.height())).y() <= row.height()
+    native = visual_child(row, 'nativeApplicationIcon')
+    assert native is not None and native.parentItem().isVisible()
+    assert native.mapToScene(QPointF(native.width(), 0)).x() <= label.mapToScene(QPointF()).x()
+    for corner in (view.boundingRect().topLeft(), view.boundingRect().bottomRight()):
+        assert root.contentItem().boundingRect().contains(view.mapToScene(corner))
+
+    mythlink = next(r for r in rows if r.property('text') == 'Mythlink')
+    icon = visual_child(mythlink, 'nativeApplicationIcon').parentItem()
+    for _ in range(50):
+        if icon.property('ready'):
+            break
+        QTest.qWait(20)
+    assert icon.property('ready') and icon.property('bundle') == 'com.proximic.voice'
+    click(mythlink)
+    QTest.qWait(60)
+    assert controller.filteredVoiceHistoryModel.applicationFilter == 'com.proximic.voice'
+    selected = visual_child(control.property('contentItem'), 'nativeApplicationIcon').parentItem()
+    assert selected.property('ready') and selected.property('bundle') == 'com.proximic.voice'
+
+    click(control)
+    QTest.qWait(60)
+    QMetaObject.invokeMethod(view, 'positionViewAtEnd')
+    QTest.qWait(80)
+    last = next(r for r in view.property('contentItem').childItems() if r.property('text') == '工具 19')
+    click(last)
+    QTest.qWait(80)
+    assert controller.filteredVoiceHistoryModel.applicationFilter == '工具 19'
+    assert controller.filteredVoiceHistoryModel.count == 1
+    assert selected.isVisible() and selected.property('label') == '工具 19'
 
 
 @pytest.mark.parametrize('size', [(1200, 780), (940, 700)])

@@ -10,7 +10,7 @@ from PySide6.QtTest import QTest
 
 from test_inline_ui import inline_ui
 from test_history_management import add_record as _add_record
-from test_ui_figma_redesign import click
+from test_ui_figma_redesign import click, visual_child
 
 
 def add_record(store, session, text="语音记录"):
@@ -62,10 +62,10 @@ def test_both_pages_export_all_history_and_open_folder_without_blocking_live_inp
     root.resize(*size)
     root.show()
     if entrypoint == "settings":
-        click(root, "runtimeSettingsButton")
+        root.openCategory("records", "")
         QTest.qWait(160)
-        button = root.findChild(QObject, "exportVoiceHistoryButton")
-        assert button.property("visible") and not root.findChild(QObject, "settingsAudioGroup").property("visible")
+        button = visual_child(root.contentItem(), "exportVoiceHistoryButton")
+        assert button.property("visible") and root.property("settingsCategory") == "records"
         scroll = root.findChild(QObject, "runtimeSettingsScroll")
         flick = scroll.property("contentItem")
         y = button.mapToItem(scroll, QPointF()).y()
@@ -86,9 +86,9 @@ def test_both_pages_export_all_history_and_open_folder_without_blocking_live_inp
         assert started.wait(1) and exporter.busy
         QTest.qWait(50)  # Qt keeps painting/handling events while the worker waits.
         assert not button.property("enabled")
-        assert not root.findChild(QObject, "exportVoiceHistoryButton").property("enabled")
+        assert not visual_child(root.contentItem(), "exportVoiceHistoryButton").property("enabled")
         assert not root.findChild(QObject, "exportAllVoiceHistoryButton").property("enabled")
-        status = root.findChild(QObject, "voiceHistoryExportStatus" if entrypoint == "settings" else "voiceHistoryPageExportStatus")
+        status = visual_child(root.contentItem(), "voiceHistoryExportStatus" if entrypoint == "settings" else "voiceHistoryPageExportStatus")
         assert status.property("visible") and "正在导出" in status.property("text")
         exporter.export()
         assert len(calls) == 1 and calls[0] != threading.get_ident()
@@ -103,7 +103,7 @@ def test_both_pages_export_all_history_and_open_folder_without_blocking_live_inp
         assert {row["interaction_id"] for row in records} == expected_ids
     assert bridge.messages == before_messages and controller.gestureBindings == before_bindings
     if entrypoint == "settings":
-        assert root.findChild(QObject, "openVoiceHistoryExportFolderButton").property("visible")
+        assert visual_child(root.contentItem(), "openVoiceHistoryExportFolderButton").property("visible")
         click(root, "openVoiceHistoryExportFolderButton")
         assert folder_calls == [str(tmp_path / "downloads")] * 2
     else:

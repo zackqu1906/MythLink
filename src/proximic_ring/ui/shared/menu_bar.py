@@ -92,9 +92,9 @@ class MacMenuBar:
         self._icon = icon
         self._item = None
         self._actions = []
+        self._entries = []
         self._last_state = None
         self._last_show_info = None
-        self._tooltip = "Mythlink"
 
         self._target = _menu_target_class().alloc().init()
         self._target.owner = weakref.ref(self)
@@ -136,18 +136,11 @@ class MacMenuBar:
                 entry.setTitle_(action.text())
                 entry.setEnabled_(action.isEnabled())
 
-    def setToolTip(self, text):
-        self._tooltip = text
-        if self._item is not None:
-            self._update_tooltip()
-            self._sync_menu()
-
-    def _update_tooltip(self):
+    def _update_accessibility_label(self):
         connected, percentage, charging = self._last_state
         detail = connection_title(connected, percentage is not None, percentage, charging)
         if connected and percentage is None:
             detail += " · 电量未知"
-        self._item.button().setToolTip_(self._tooltip + "\n" + detail)
         self._item.button().setAccessibilityLabel_("Mythlink · " + detail)
 
     def _make_status_image(self, connected, percentage, charging, show_info):
@@ -168,12 +161,13 @@ class MacMenuBar:
     def setConnectionStatus(self, connected, available, percentage, charging, show_info=True):
         valid = connected and available and type(percentage) is int and 0 <= percentage <= 100
         state = (bool(connected), percentage if valid else None, bool(charging and valid))
+        self._sync_menu()
         if self._item is not None and (state != self._last_state or show_info != self._last_show_info):
             self._image = self._make_status_image(*state, show_info)
             self._item.button().setImage_(self._image)
             self._last_state = state
             self._last_show_info = show_info
-            self._update_tooltip()
+            self._update_accessibility_label()
 
     def show(self):
         if self._item is not None:
@@ -184,6 +178,7 @@ class MacMenuBar:
             self._bar.removeStatusItem_(self._item)
             self._item = None
         self._actions = []
+        self._entries = []
         if hasattr(self, "_entries"):
             for entry in self._entries:
                 if not entry.isSeparatorItem():

@@ -41,6 +41,16 @@ def test_down_recognized_before_commit_preserves_recording_undo(manual_polish_ro
     assert messages == [("polish", {"restore_raw_on_undo": False})] and not sent
 
 
+def test_down_after_empty_final_uses_native_previous_sentence(manual_polish_route):
+    _, _, inline, _, sent, messages, emit = manual_polish_route
+    inline._view.update(phase="dictated", raw="", can_polish_previous=False)
+    emit("swipe-down")
+    assert not messages
+    inline._view.update(can_polish_previous=True)
+    emit("swipe-down")
+    assert messages == [("polish", {"restore_raw_on_undo": True})] and not sent
+
+
 @pytest.mark.parametrize("change", ["cancel", "convert", "focus", "app", "empty", "error", "disconnect", "settings", "sentence", "timeout"])
 def test_pending_polish_cannot_escape_sentence(manual_polish_route, change):
     c, service, inline, backend, sent, messages, emit = manual_polish_route
@@ -125,6 +135,22 @@ def test_inline_polish_does_not_confirm_edit_intent_and_drops_stale_result(compo
     before = list(inline._bridge.messages)
     inline.apply_polish(key, "late", "")
     assert inline._bridge.messages == before
+
+
+def test_polishing_previous_sentence_keeps_its_asr_history(component):
+    inline, _ = component
+    inline.begin()
+    inline.bind_session(23)
+    inline._utterance_sessions.update({"previous": 22, "older": 21})
+    inline._source_return.begin_acknowledged({"undo_history_depth": 0, "previous_polish_utterance_id": "previous"})
+    assert "older" not in inline._utterance_sessions
+    requested = []
+    inline.polishRequested.connect(lambda *args: requested.append(args))
+    receive(inline, phase="polishing", ready=True, revision=1)
+    receive(inline, "polish_requested", revision=1, text="上一句", source_utterance_id="previous")
+    assert len(requested) == 1 and requested[0][-1] == 22
+    receive(inline, "settled", phase="dictated", revision=1, text="上一句。", source_utterance_id="previous")
+    assert inline.settled_session_id == 22
 
 
 def test_app_controller_submits_polish_even_if_automatic_dictation_llm_is_disabled(manual_polish_route, monkeypatch):

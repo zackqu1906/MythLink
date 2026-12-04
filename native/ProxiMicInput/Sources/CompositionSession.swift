@@ -302,6 +302,7 @@ final class CompositionSession {
         fileprivate let selection: NSRange
         fileprivate let proof: EditorTextRange
         fileprivate let wholeDocument: Bool
+        let nextPolishRecord: CompositionUndoRecord?
 
         func verify(_ snapshot: EditorSnapshot, with client: CompositionClient) throws {
             guard snapshot.selection == selection,
@@ -350,6 +351,7 @@ final class CompositionSession {
     private var expectedEditBody: EditorTextRange?
     private var expectedEditText: String? { expectedEditBody?.text }
     private var committedBody: EditorTextRange?
+    var previousDictation: CompositionUndoRecord?
     private var undoneBody: EditorTextRange?
     private var freshEditContext = false
     private var nativeUndoEligible = true
@@ -466,7 +468,7 @@ final class CompositionSession {
         }
     }
 
-    func suspension() throws -> Suspension {
+    func suspension(sourceUtteranceID: String? = nil) throws -> Suspension {
         guard historyReady else {
             throw CompositionError.unsupported("本句尚未完成，暂不能切回输入法")
         }
@@ -517,7 +519,8 @@ final class CompositionSession {
             expectedEditBody: expectedEditBody, freshEditContext: freshEditContext,
             polished: polished, polishOriginal: polishOriginal, expectedText: expectedText,
             lastAppliedBody: lastAppliedBody, committedBody: committedBody, undoneBody: undoneBody,
-            selection: now.selection, proof: proof, wholeDocument: now.complete && proof.source == .imk)
+            selection: now.selection, proof: proof, wholeDocument: now.complete && proof.source == .imk,
+            nextPolishRecord: dictationForNextPolish(sourceUtteranceID: sourceUtteranceID))
     }
 
     init(client: CompositionClient, resuming saved: Suspension, sequence: Int,
@@ -534,6 +537,7 @@ final class CompositionSession {
         original = saved.original
         phase = saved.phase
         raw = saved.raw
+        if saved.raw.isEmpty { previousDictation = saved.nextPolishRecord }
         editRequested = saved.editRequested
         automaticMode = saved.automaticMode
         routedEditMode = saved.routedEditMode
@@ -941,9 +945,14 @@ final class CompositionSession {
         let originChanged = !usableCaret || (draftRange.map { $0 != range } ?? false)
         var confirmedRange = usableCaret && confirmed
         if originChanged && !text.isEmpty {
-            // An earlier identical sentence under a moved caret is ambiguous
-            // when the just-written span is still readable at its old address.
-            confirmedRange = confirmedRange && draftRange.map { client.readIMKText(in: $0) == nil } == true
+            // An IMK marked span can use a shifted origin even while selectedRange
+            // already tracks the committed caret. A readable, overlapping draft
+            // address is unambiguous only when it contains different text.
+            confirmedRange = confirmedRange && draftRange.map { draft in
+                guard let oldText = client.readIMKText(in: draft) else { return true }
+                return oldText != text && observedBody?.source == .imk &&
+                    expectedSelection == now.selection && NSIntersectionRange(draft, range).length > 0
+            } == true
             if requireCaret && !confirmedRange {
                 throw CompositionError.unconfirmed("输入框尚未确认定稿文字的位置")
             }
@@ -1715,6 +1724,37 @@ final class CompositionSession {
 
     var canPolish: Bool {
         !automaticMode && canSuggestReplacement
+    }
+
+    var canPolishPrevious: Bool {
+        guard let record = previousDictation else { return false }
+        return !automaticMode && historyReady && phase == .dictated && raw.isEmpty &&
+            !hasModifiedText && !editRequested && error.isEmpty && expectedSelection == record.selection
+    }
+
+    func dictationForNextPolish(sourceUtteranceID: String?) -> CompositionUndoRecord? {
+        if canPolishPrevious { return previousDictation }
+        guard canPolish, committedRangeVerified, committedBody != nil, error.isEmpty,
+              !restoredEditInstruction else { return nil }
+        return undoRecord(sourceUtteranceID: sourceUtteranceID)
+    }
+
+    func verifiedPreviousDictation() -> CompositionUndoRecord? {
+        guard canPolishPrevious, let record = previousDictation, let body = record.sentenceBody else { return nil }
+        func ownsCaret() -> Bool {
+            let probe = client.probe()
+            return probe.selection == record.selection && (!isValidRange(probe.markedRange) || probe.markedRange.length == 0)
+        }
+        guard ownsCaret(), (try? client.validateBody(body, stage: "previous_polish")) != nil, ownsCaret(),
+              canPolishPrevious else {
+            previousDictation = nil
+            if phase == .dictated {
+                error = "无法确认上一句的文字或光标位置，已保留原文"
+                onChanged?()
+            }
+            return nil
+        }
+        return record
     }
 
     var canSuggestReplacement: Bool {

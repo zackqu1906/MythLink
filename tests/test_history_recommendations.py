@@ -645,6 +645,6 @@ def test_actual_hud_qml_loads_and_contains_no_rich_history(hud):
         assert plan.property("text") == controller.plan
         expression = QQmlExpression(overlay.window.rootContext(), plan, "textFormat === 0")
         assert expression.evaluate()[0] is True
-        assert root.findChild(QObject, "historyRecommendationPlanTooltip").property("text") == controller.plan
+        assert root.findChild(QObject, "historyRecommendationPlanTooltip") is None
     finally:
         overlay.close()

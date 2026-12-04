@@ -108,9 +108,9 @@ class RecommendationDialog(QDialog):
         self.form=QVBoxLayout(self.parameters);self.form.setContentsMargins(0,0,0,0);self.form.setSpacing(0)
         shadow=QGraphicsDropShadowEffect(self.parameters);shadow.setBlurRadius(36);shadow.setOffset(0,12);shadow.setColor(QColor(15,23,42,35))
         self.parameters.setGraphicsEffect(shadow);self.parameters.hide()
-        self.refresh_button=QPushButton('↻',self.wheel);self.refresh_button.setToolTip('刷新推荐')
+        self.refresh_button=QPushButton('↻',self.wheel)
         self.refresh_button.setAccessibleName('刷新推荐');self.refresh_button.clicked.connect(runtime.refresh)
-        self.close_button=QPushButton('×',self.wheel);self.close_button.setToolTip('关闭推荐 Hub（Esc）')
+        self.close_button=QPushButton('×',self.wheel)
         self.close_button.setAccessibleName('关闭推荐 Hub');self.close_button.clicked.connect(self.reject)
         for button in (self.refresh_button,self.close_button):
             button.setCursor(Qt.PointingHandCursor);button.setFocusPolicy(Qt.NoFocus);button.setAutoDefault(False)
@@ -266,8 +266,8 @@ class RecommendationDialog(QDialog):
             params=item['workflow']['parameters'] if item else []
             mandatory=sum(required(p) for p in params)
             subtitle=(f'{mandatory} 项必填 · {len(params)-mandatory} 项可选' if params else '确认后执行') if item else ''
-            tooltip=display['summary'] if item else ''
-            node,label=self.wheel.add_item(rank,name,subtitle,tooltip,bool(item))
+            summary=display['summary'] if item else ''
+            node,label=self.wheel.add_item(rank,name,subtitle,summary,bool(item))
             if item:
                 reject=QPushButton('现在不需要',self.wheel);reject.hide();reject.setEnabled(False)
                 reject.clicked.connect(lambda checked=False,p=rank:self.runtime.reject(p))
@@ -315,7 +315,7 @@ class RecommendationDialog(QDialog):
                 candidates[name]=[dict(value='',omitted=True)]+[p for p in candidates.get(name,[]) if p['value']]
             editor=ParameterEditor(self.runtime.input,name)
             editor.setPlaceholderText(field_copy['placeholder']);editor.setAccessibleName(field_copy['label'])
-            editor.setAccessibleDescription(field_copy['placeholder']);editor.setToolTip(field_copy['placeholder'])
+            editor.setAccessibleDescription(field_copy['placeholder'])
             editor.setObjectName('recommendationParameter_'+name);editor.setTabChangesFocus(True)
             options=candidates.get(name,[])
             editor.setPlainText(self.drafts.get(position,{}).get(name,options[0]['value'] if options else ''))

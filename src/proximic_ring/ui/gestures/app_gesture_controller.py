@@ -1085,9 +1085,12 @@ class AppGestureController(QObject):
         if getattr(inline, "automatic_polish", False):
             return
         if (event.sentence != self.sentence() or not inline.ready or not inline._utterance_id
-                or inline._view.get("phase") != "dictated" or not str(inline._view.get("raw", "")).strip()
+                or inline._view.get("phase") != "dictated"
                 or inline.error or inline._view.get("edit_requested")):
             self.notify("当前没有可润色的本句听写")
+            return
+        if not str(inline._view.get("raw", "")).strip() and not (restore_raw_on_undo and inline._view.get("can_polish_previous")):
+            self.notify("本次听写未识别到文字，当前没有可润色的上一句")
             return
         if inline._view.get("polished"):
             self.notify("本句已润色")

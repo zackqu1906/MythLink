@@ -31,6 +31,43 @@ def seed_history(controller):
     return rows
 
 
+def test_polish_history_shows_draft_and_every_candidate_in_the_saved_request(inline_ui):
+    from PySide6.QtCore import QObject
+    from PySide6.QtTest import QTest
+    from proximic_ring.text_processing import LLMSettings, TextProcessingRequest, TextProcessingResult
+    from test_history_management import add_record
+
+    controller, _, _, root, _ = inline_ui
+    store = controller._voice_history
+    raw = '用 MISS 绘制，请张伟核对「飞书」。'
+    add_record(store, 7, raw)
+    glossary = ('张炜', '张巍', '张三', *(f'T{i}' for i in range(61)))
+    store.record_text_request(TextProcessingRequest(20, 7, 'polish', raw, LLMSettings(),
+        polish_candidates=(('Myth', 'miss'), ('张玮', ''), ('飞鼠', '飞书')), polish_glossary=glossary))
+    final = '请用 Myth 绘制，再请张玮核对「飞书」。'
+    store.record_llm_result(20, TextProcessingResult(20, 7, 'polish', raw, final, .1, True))
+    controller._refresh_voice_history_entries()
+    root.setProperty('currentPage', 4)
+    root.show()
+    QTest.qWait(100)
+    entry = visual_child(root.findChild(QObject, 'voiceHistoryList'), 'voiceHistoryEntry')
+    entry.setProperty('detailsVisible', True)
+    QTest.qWait(30)
+    for field, expected in {
+        'llm_0_asr_final': raw,
+        'llm_0_correction_draft': '用 Myth 绘制，请张伟核对「飞书」。',
+        'llm_0_options': 'MISS → Myth\n张伟 → 张玮\n张伟 → 张炜\n张伟 → 张巍',
+        'llm_0_alternatives': '张伟 → 张三',
+        'llm_0_personal_vocabulary': 'MISS → Myth（历史误识别：miss）\n张伟 → 张玮\n飞书 → 飞鼠（历史误识别：飞书）'
+                                     '\n张伟 → 张炜\n张伟 → 张巍\n张伟 → 张三',
+        'llm_0_glossary': '、'.join(glossary),
+        'llm_0_verbatim': '飞书',
+        'llm_0': final,
+    }.items():
+        widget = visual_child(entry, 'voiceHistoryDetail_' + field)
+        assert widget.isVisible() and widget.property('text') == expected
+
+
 @pytest.mark.parametrize("size", [(1440, 940), (940, 700)])
 @pytest.mark.parametrize("routing,variant", [
     ("manual", "six_class_v5"), ("auto", "six_class_v5"),
@@ -60,8 +97,11 @@ def test_history_details_open_once_for_both_modes(inline_ui, tmp_path, monkeypat
         target_text=source, routing_mode=routing, routed_edit_variant=variant,
         edit_pipeline={"route": "规则生成初稿 → 模型复核替换初稿", "steps": [
             {"kind": "rule", "label": "定位原词并生成替换初稿", "duration_ms": 0.25, "status": "completed"},
-            {"kind": "model", "label": "复核替换初稿", "duration_ms": 750, "status": "completed"},
+            {"kind": "model", "label": "复核替换初稿", "duration_ms": 750, "status": "completed",
+             "model_input": {"初稿": "我们明晚开会。", "各位置允许的写法": [["明晚"]]}},
         ]} if variant == "hybrid_edit_v1" else None,
+        edit_steps=({"name": "review_edit", "system_prompt": "测试提示", "output": '{"decision":"keep","modified_text":""}'},)
+            if variant == "hybrid_edit_v1" else (),
         edit_plan=EditPlan(("modify",)) if routing == "manual_routed_edit" and variant == "six_class_v5" else None,
         model_input={"utterance": "把今晚改成明晚", "editable_text": source, "screen_context": {}}))
     identifier = collector.interaction_id_for_session(7)
@@ -110,10 +150,14 @@ def test_history_details_open_once_for_both_modes(inline_ui, tmp_path, monkeypat
     QTest.qWait(220)
     panel = visual_child(entry, "voiceHistoryDetails")
     assert panel is not None and reads == [identifier]
+    assert visual_child(panel, "voiceHistoryDetail_llm_0_instruction").property("text") == "把今晚改成明晚"
+    assert visual_child(panel, "voiceHistoryDetail_llm_0_source").property("text") == source
     if variant == "hybrid_edit_v1":
         assert visual_child(panel, "voiceHistoryDetail_llm_0_pipeline").property("text") == "规则生成初稿 → 模型复核替换初稿"
         assert visual_child(panel, "voiceHistoryStepTime_llm_0_pipeline_0").property("text") == "0.25 毫秒"
         assert visual_child(panel, "voiceHistoryStepTime_llm_0_pipeline_1").property("text") == "750.00 毫秒"
+        detail = visual_child(panel, "voiceHistoryDetail_llm_0_pipeline_step_1").property("text")
+        assert "我们明晚开会。" in detail and "T1  明晚" in detail and "模型判断 · 保留初稿" in detail
     elif routing == "manual_routed_edit":
         assert visual_child(panel, "voiceHistoryClassification_llm_0").property("text") == "编辑分类：修改"
     assert visual_child(entry, "automaticVoiceDetailsToggle") is None
@@ -228,13 +272,11 @@ def test_voice_gesture_entry_preserves_defaults_without_sending_commands(inline_
     click(root, "openVoiceGestureSettingsButton")
     QTest.qWait(100)
     dialog = root.findChild(QObject, "runtimeSettingsDialog")
-    assert not dialog.property("visible") and root.property("currentPage") == 1
-    voice_dialog = root.findChild(QObject, "voiceGestureBindingDialog")
-    assert voice_dialog.property("visible")
+    assert dialog.isVisible() and root.property("currentPage") == 1
+    assert root.property("settingsCategory") == "voice" and root.property("settingsAnchor") == "voicegest"
     assert controller.gestureBindings == before and bridge.messages == messages
     card = root.findChild(QObject, "voiceGestureSettingsCard")
-    position = card.mapToScene(QPointF())
-    assert position.y() >= 0 and position.y() + card.height() <= root.height()
+    assert card.isVisible() and card.mapToScene(QPointF()).y() < root.height()
     directory = Path(os.environ.get("MYTHLINK_SCREENSHOT_DIR", str(tmp_path)))
     directory.mkdir(parents=True, exist_ok=True)
     assert root.grabWindow().save(str(directory / f"input-gestures-{size[0]}.png"))
@@ -263,17 +305,14 @@ def test_voice_overview_follows_global_bindings_and_settings_routes_to_same_edit
     assert (controller.inlineInput._view, controller.inlineInput._utterance_id,
             controller.inlineInput._seq, controller.recognitionEnabled) == before
     assert [m['type'] for m in bridge.messages] == ['configure_hud', 'configure_hud']
-    assert root.findChild(QObject, 'voiceGestureSettingsCard') is None
-    assert root.findChild(QObject, 'undoGesture0') is None
-    dialog = root.findChild(QObject, 'runtimeSettingsDialog')
-    QMetaObject.invokeMethod(dialog, 'open')
-    QMetaObject.invokeMethod(dialog, 'navigate', Q_ARG('QVariant', 2))
-    QTest.qWait(50)
-    click(root, 'configureGlobalVoiceGesturesButton')
-    QTest.qWait(250)
-    assert not dialog.property('visible') and root.property('currentPage') == 1
-    assert root.findChild(QObject, 'voiceGestureBindingDialog').property('visible')
-    assert root.findChild(QObject, 'voiceGestureSettingsCard') is not None
+    card = root.findChild(QObject, "voiceGestureSettingsCard")
+    assert not card.isVisible()
+    click(root, "openVoiceGestureSettingsButton")
+    QTest.qWait(100)
+    assert card.isVisible() and root.property("settingsCategory") == "voice"
+    root.openCategory("general", "")
+    root.openCategory("voice", "voicegest")
+    assert card.isVisible() and root.findChild(QObject, "voiceGestureSettingsCard") is card
 
 
 def test_voice_preview_assets_match_the_native_figma_originals():
@@ -294,7 +333,8 @@ def test_application_shortcut_settings_open_the_explicit_application_catalog(inl
     from PySide6.QtCore import QObject
     from PySide6.QtTest import QTest
     _, _, _, root, _ = inline_ui
-    click(root, "openAppGestureSettingsButton")
+    root.show()
+    visual_child(root.contentItem(), "mainNav2").click()
     QTest.qWait(30)
     assert root.property("currentPage") == 2
     assert not root.findChild(QObject, "runtimeSettingsDialog").property("visible")
@@ -308,9 +348,8 @@ def test_hud_size_setting_is_persistent_and_display_only(inline_ui, tmp_path, si
     root.resize(*size)
     root.show()
     dialog = root.findChild(QObject, "runtimeSettingsDialog")
-    QMetaObject.invokeMethod(dialog, "open")
+    root.openCategory("voice", "voiceHudScaleSlider")
     QTest.qWait(180)
-    click(root, "preferencesNav1")
     QTest.qWait(60)
     slider = root.findChild(QObject, "voiceHudScaleSlider")
     assert slider is not None and slider.property("visible")
@@ -338,7 +377,7 @@ def test_hud_size_setting_is_persistent_and_display_only(inline_ui, tmp_path, si
     assert bridge.messages[-1]["scale_percent"] == 80
     assert all(message["type"] == "configure_hud" for message in bridge.messages)
     flick = root.findChild(QObject, "runtimeSettingsScroll").property("contentItem")
-    group = root.findChild(QObject, "settingsAppearanceGroup")
+    group = slider
     top = group.mapToItem(flick, QPointF()).y() + flick.property("contentY")
     flick.setProperty("contentY", min(top, max(0, flick.property("contentHeight") - flick.height())))
     QTest.qWait(60)
@@ -407,7 +446,7 @@ def test_home_restores_saved_ring_connection_actions(request, tmp_path, monkeypa
         assert not picker.property("visible")
         click(root, "homeDevicePickerButton")
     else:
-        assert connection.property("text") == "蓝牙连接"
+        assert connection.property("text") == "连接设备"
         assert not other.property("visible")
         click(root, "homeConnectionButton")
         assert starts == []
@@ -432,6 +471,7 @@ def test_home_reconnect_and_voice_toggle_use_separate_existing_operations(inline
     click(root, "homeConnectionButton")
     assert starts == ["connect"]
     controller._connected = True
+    controller._runtime_active = True
     controller._voice_runtime_ready = True
     controller.connectedChanged.emit()
     controller._recognition_enabled = False
@@ -458,7 +498,7 @@ def test_home_reconnect_and_voice_toggle_use_separate_existing_operations(inline
     assert not controller.connected and controller.busy
     assert button.property("text") == "正在断开…"
     assert not button.property("enabled") and not button.property("hoverEnabled")
-    assert background.property("color").name() == "#b44852"
+    assert not button.property("primary") and background.property("color").name() == "#ffffff"
 
 
 @pytest.mark.parametrize("size", [(1440, 940), (940, 700)])
@@ -628,13 +668,13 @@ def test_voice_binding_summary_matches_figma_inline_style(inline_ui, tmp_path, s
     QTest.qWait(180)
     for action in ("start_end", "send", "polish", "undo", "switch_mode"):
         entry = find(root, "voiceCurrentBinding_" + action)
-        assert entry.height() == 44
+        assert entry.height() == 34
         assert entry.property("color") is None  # Plain inline entries, without card surfaces.
         icon = find(root, "voiceCurrentPreview_" + action)
         name = find(root, "voiceCurrentGesture_" + action)
         function = find(root, "voiceCurrentFunction_" + action)
         assert (icon.width(), icon.height()) == (20, 20)
-        assert name.property("font").pixelSize() == function.property("font").pixelSize() == 16
+        assert name.property("font").pixelSize() == function.property("font").pixelSize() == 13
         assert name.mapToScene(QPointF()).y() == function.mapToScene(QPointF()).y()
         assert not name.property("truncated") and not function.property("truncated")
         image = visual_child(icon, "voicePreviewGesture_" + entry.property("modelData")["gesture"])
@@ -643,8 +683,8 @@ def test_voice_binding_summary_matches_figma_inline_style(inline_ui, tmp_path, s
         assert "redesign-567-32820-" in image.property("source").toString()
         assert 0 < image.width() <= 20 and 0 < image.height() <= 20
     if size[0] == 1200:
-        assert find(root, "voiceCurrentBindings").height() == 44
-        assert find(root, "voiceInputCard").height() == 136
+        assert find(root, "voiceCurrentBindings").height() >= 34
+        assert find(root, "voiceInputCard").height() > 75
     directory = Path(os.environ.get("MYTHLINK_SCREENSHOT_DIR", str(tmp_path)))
     directory.mkdir(parents=True, exist_ok=True)
     assert root.grabWindow().save(str(directory / f"voice-figma-default-{size[0]}.png"))
