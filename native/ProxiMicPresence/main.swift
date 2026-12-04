@@ -555,6 +555,7 @@ final class Monitor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
                     && !activityCalibration.activeSources(now: now).isEmpty,
                 "activity_calibration_sources": activityCalibration.activeSources(now: now).map(\.rawValue),
                 "rssi_samples": rssiSamples,
+                "walk_thresholds": WalkSignal.thresholds,
                 "thresholds_ready": policy.thresholdsReady]
             if let near = calibration.nearThreshold { report["unlock"] = near }
             if let baseline = calibration.baseline { report["baseline"] = (baseline * 10).rounded() / 10 }

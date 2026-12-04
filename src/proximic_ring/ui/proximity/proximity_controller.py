@@ -848,7 +848,7 @@ class ProximityController(QObject):
             if not token:
                 self._claimed_token = ""
             self._thresholds = {k: message.get(k) for k in
-                                ("thresholds_ready", "baseline", "unlock", "calibration_samples", "calibration_window",
+                                ("thresholds_ready", "baseline", "unlock", "walk_thresholds", "calibration_samples", "calibration_window",
                                  "calibration_active", "rssi_samples", "raw_rssi", "activity_calibration_samples",
                                  "activity_calibration_active", "activity_calibration_sources")}
             self._sync_baseline_options()

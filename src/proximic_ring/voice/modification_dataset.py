@@ -905,9 +905,10 @@ class ModificationDatasetCollector:
             if interaction_id is None:
                 return
             record = self._interaction_data(interaction_id)
-            if any(r.get("request_id") == int(request_id) and (r.get("status") == "cancelled"
-                   or (r.get("status") == "failed" and "end_reason" in r and "edit_pipeline" in r))
-                   for r in record["llm"].get("requests", [])):
+            saved = next((r for r in record["llm"].get("requests", []) if r.get("request_id") == int(request_id)), {})
+            if saved.get("status") == "cancelled" or (
+                saved.get("status") == "failed" and "end_reason" in saved and "edit_pipeline" in saved
+            ):
                 return
             updates = {
                 "completed_at": _utc_now(),
@@ -921,9 +922,10 @@ class ModificationDatasetCollector:
                 "candidate_text": str(getattr(result, "final_text", "") or ""),
                 "error": getattr(result, "error", None),
                 "winner_branch": str(
-                    getattr(result, "winner_branch", "") or ""
+                    getattr(result, "winner_branch", "") or saved.get("winner_branch", "")
                 ),
-                "branches": branches,
+                # The background race can finish before the winning result reaches the UI.
+                "branches": branches or saved.get("branches", []),
             }
             routed_edit = getattr(result, "routing_mode", "") == "manual_routed_edit" and result.mode == "edit"
             if getattr(result, "task_type", "") or routed_edit:
@@ -990,6 +992,7 @@ class ModificationDatasetCollector:
                         "branches_collected_at": _utc_now(),
                     },
                 )
+                self._publish_history_locked(interaction_id, force=True)
 
     def record_llm_failure(self, request_id: int, error: str) -> None:
         """Persist a semantic failure discovered after a valid LLM response."""

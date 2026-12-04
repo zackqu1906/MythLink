@@ -18,13 +18,15 @@ class EditPipeline:
             self._steps[-1].update(duration_ms=(now - self._started) / 1_000_000, status=status)
             self._started = None
 
-    def start(self, kind, label, *, route=""):
+    def start(self, kind, label, *, route="", model_input=None):
         with self._lock:
             if self._finished:
                 return
             now = perf_counter_ns()
             self._end_step(now, "completed")
             self._steps.append({"kind": kind, "label": label})
+            if model_input is not None:
+                self._steps[-1]["model_input"] = model_input
             self._started = now
             if route:
                 self._route.append(route)

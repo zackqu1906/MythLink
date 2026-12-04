@@ -67,6 +67,40 @@ def test_manual_alternative_results_keep_only_distinct_readable_candidates(tmp_p
     assert row['alternativesText'] == '其他结果 1：\n周日下午开会。'
 
 
+def test_manual_edit_flow_labels_both_branches_and_keeps_each_attempts_source(tmp_path):
+    first = dict(mode='edit', routing_mode='manual', input=dict(instruction='换成周日', target_text='周六'),
+                 branches=[dict(branch='fragment', validation='invalid', error='原文不匹配', latency_s=.4),
+                           dict(branch='full', validation='valid', candidate_text='周日', latency_s=.6)],
+                 winner_branch='full')
+    second = dict(mode='edit', routing_mode='manual', input=dict(instruction='写一段', target_text=''))
+    details = history_details(tmp_path, {'llm': {'requests': [first, second]}})
+    latest, older = routes(details)
+    assert details['sections'][0]['title'] == '编辑流程'
+    assert [r['text'] for r in latest['editInputs']] == ['写一段', '（空文本）']
+    assert [r['text'] for r in older['editInputs']] == ['换成周日', '周六']
+    assert older['pipelineSteps'] == [
+        dict(label='片段替换 · 未通过校验', time='0.40 秒', detail='原文不匹配'),
+        dict(label='全文改写 · 已选用', time='0.60 秒', detail='周日')]
+
+
+def test_polish_attempts_keep_their_own_inputs_even_in_a_later_edit(tmp_path):
+    saved = record()
+    legacy = json.dumps({'asr_final': '连接飞书', 'personal_vocabulary': [
+        {'word': '飞鼠', 'previous_asr': '飞书'}, {'word': '蓝牙'}]})
+    saved['llm']['requests'][:0] = [
+        {'mode': 'polish', 'status': 'failed', 'input': {'user_content': legacy}},
+        {'mode': 'polish', 'input': {'user_content': '<语音转写>\n第二句\n</语音转写>'}},
+        {'mode': 'polish', 'input': {}},
+    ]
+    sections = {s['key']: s for s in history_details(tmp_path, saved)['sections']}
+    legacy_items = sections['llm_0_polish_input']['items']
+    assert [row['text'] for row in legacy_items] == ['连接飞书', '飞鼠（历史误识别：飞书）\n蓝牙']
+    plain, = sections['llm_1_polish_input']['items']
+    assert plain['text'] == '第二句' and '没有纠错草稿或候选词' in plain['description']
+    missing, = sections['llm_2_polish_input']['items']
+    assert '没有可读取' in missing['text']
+
+
 def test_closed_and_pending_ocr_are_readable_and_routing_probabilities_are_hidden(tmp_path):
     saved = record()
     saved['context_preparation'] = {'enabled': False, 'status': 'disabled'}

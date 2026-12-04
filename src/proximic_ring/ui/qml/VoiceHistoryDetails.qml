@@ -121,24 +121,45 @@ ColumnLayout {
                             contentText: result.modelData.text || ""
                         }
                         Repeater {
+                            model: result.modelData.editInputs || []
+                            delegate: ColumnLayout {
+                                id: editInput
+                                required property var modelData
+                                Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 4
+                                Label {
+                                    text: editInput.modelData.title
+                                    color: theme.text; font.family: theme.family; font.pixelSize: theme.detailSize
+                                    font.weight: Font.DemiBold
+                                }
+                                DetailText { fieldKey: editInput.modelData.key; contentText: editInput.modelData.text }
+                            }
+                        }
+                        Repeater {
                             model: result.modelData.pipelineSteps || []
-                            delegate: RowLayout {
+                            delegate: ColumnLayout {
                                 id: stage
                                 required property int index
                                 required property var modelData
-                                Layout.fillWidth: true
-                                spacing: 12
-                                Label {
-                                    Layout.fillWidth: true; Layout.minimumWidth: 0
-                                    text: stage.modelData.label
-                                    color: theme.text; font.family: theme.family; font.pixelSize: theme.detailSize
-                                    wrapMode: Text.Wrap; textFormat: Text.PlainText
+                                Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 4
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 12
+                                    Label {
+                                        Layout.fillWidth: true; Layout.minimumWidth: 0
+                                        text: stage.modelData.label
+                                        color: theme.text; font.family: theme.family; font.pixelSize: theme.detailSize
+                                        wrapMode: Text.Wrap; textFormat: Text.PlainText
+                                    }
+                                    Label {
+                                        objectName: "voiceHistoryStepTime_" + result.modelData.key + "_" + stage.index
+                                        text: stage.modelData.time
+                                        color: theme.muted; font.family: theme.family; font.pixelSize: 13
+                                        textFormat: Text.PlainText
+                                    }
                                 }
-                                Label {
-                                    objectName: "voiceHistoryStepTime_" + result.modelData.key + "_" + stage.index
-                                    text: stage.modelData.time
-                                    color: theme.muted; font.family: theme.family; font.pixelSize: 13
-                                    textFormat: Text.PlainText
+                                DetailText {
+                                    visible: Boolean(stage.modelData.detail)
+                                    fieldKey: result.modelData.key + "_step_" + stage.index
+                                    contentText: stage.modelData.detail || ""
                                 }
                             }
                         }

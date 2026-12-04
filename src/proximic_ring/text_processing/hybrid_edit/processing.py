@@ -21,6 +21,14 @@ MODEL_OPERATIONS = {
     "polish": "润色正文", "translate": "翻译正文",
 }
 
+# These are the per-call drafts and choices. The common source, instruction and
+# screen references already have their own history fields.
+_EDIT_STEP_FIELDS = {
+    "用户给出的目标词", "备选", "可能的原文片段（可全部舍弃）", "old_word", "phonetic_candidates",
+    "候选初稿", "初稿", "带编号的初稿", "各位置允许的写法", "已改好的正文", "已改好的原稿",
+    "已处理的原词", "替换为", "已处理口述", "剩余口述", "剩余委托", "已确定写法", "定位说明",
+}
+
 
 EDIT_RESULT = {
     "type": "json_schema",
@@ -73,7 +81,11 @@ def process_hybrid_edit(processor, settings, model_input, cancelled, edit_steps,
         label = MODEL_OPERATIONS.get(operation, "生成编辑正文")
         step = {"name": spec["name"], "operation": operation, "system_prompt": system}
         steps.append(step)
-        pipeline.start("model", label, route="模型" + label)
+        payload = json.loads(messages[1]["content"])
+        evidence = {key: value for key, value in payload.items() if key in _EDIT_STEP_FIELDS}
+        if operation == "retry":
+            evidence["重试要求"] = messages[-1]["content"]
+        pipeline.start("model", label, route="模型" + label, model_input=evidence)
         raw = processor._request_chat(
             settings,
             system_prompt=system,

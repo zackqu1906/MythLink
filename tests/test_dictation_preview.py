@@ -115,6 +115,7 @@ def test_tap_discards_late_output_but_records_generation_and_deadline(preview):
     detail = host._modification_dataset.load_details(host._voice_capture["interaction_id"])
     text = next(s for s in detail["sections"] if s["key"] == "dictation_preview")["items"]
     assert "未在有效期内生成" in text[0]["text"] and text[1]["text"] == "我带野餐垫。"
+    assert next(item['text'] for item in text if item['key'] == 'preview_vocabulary') == '无'
 
 
 @pytest.mark.parametrize("output,reason", [("我带","unchanged"), ("","empty"), ("甲\n乙","multiple_lines"),
@@ -184,6 +185,10 @@ def test_hotword_preview_uses_one_existing_request_and_still_requires_down_swipe
     payload = json.loads(calls[0]["user_content"])
     assert payload["asr_final"] == host._inline_input._view["raw"] == "连接飞书"
     assert payload["personal_vocabulary"] == [{"word": "飞鼠", "previous_asr": "飞书"}]
+    wait_for(lambda: data(host).get('personal_vocabulary') == payload['personal_vocabulary'])
+    detail = host._modification_dataset.load_details(host._voice_capture['interaction_id'])
+    items = next(s['items'] for s in detail['sections'] if s['key'] == 'dictation_preview')
+    assert next(i['text'] for i in items if i['key'] == 'preview_vocabulary') == '飞鼠（历史误识别：飞书）'
     assert not any(m["type"] == "accept_dictation_preview" for m in host._inline_input.sent)
     native_state(host, True)
     assert controller.consume("swipe-down", host._disconnect_event, audio_busy=False)

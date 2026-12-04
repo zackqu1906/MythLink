@@ -261,6 +261,21 @@ def test_saved_pipeline_matches_executed_steps(tmp_path, monkeypatch, utterance,
     assert len(decision["pipelineSteps"]) == len(steps)
     assert all("1.25 毫秒" in row["time"] for row in decision["pipelineSteps"])
     assert ("失败" in decision["pipelineSteps"][-1]["time"]) == invalid
+    assert [field["text"] for field in decision["editInputs"]] == [utterance, request.target_text]
+    for step, row, call in zip((s for s in steps if s["kind"] == "model"),
+                               (r for r in decision["pipelineSteps"] if r["label"].startswith("模型")), calls, strict=True):
+        payload = json.loads(call["messages"][1]["content"])
+        assert "screen_context" not in step["model_input"] and "屏幕资料" not in step["model_input"]
+        for candidate in payload.get("备选", []):
+            assert candidate["仅替换后的全文"] in row["detail"]
+        if "初稿" in payload:
+            assert payload["初稿"] == step["model_input"]["初稿"] and payload["初稿"] in row["detail"]
+            assert payload["各位置允许的写法"] == step["model_input"]["各位置允许的写法"]
+            assert "T1  审图" in row["detail"]
+        if len(call["messages"]) > 2:
+            assert call["messages"][-1]["content"] in row["detail"]
+    if replies and replies[0] == {"index": 1}:
+        assert any("模型返回候选编号 1" in row["detail"] for row in decision["pipelineSteps"])
 
 
 def test_cancelled_model_wait_keeps_only_elapsed_steps(tmp_path, monkeypatch):
@@ -295,7 +310,11 @@ def test_cancelled_model_wait_keeps_only_elapsed_steps(tmp_path, monkeypatch):
     saved = history._interaction_data(interaction)["llm"]["requests"][0]
     assert saved["status"] == "cancelled"
     step = saved["edit_pipeline"]["steps"][-1]
-    assert step == {"kind": "model", "label": "选择候选位置", "duration_ms": 2500, "status": "cancelled"}
+    assert step["kind"] == "model" and step["label"] == "选择候选位置"
+    assert step["duration_ms"] == 2500 and step["status"] == "cancelled"
+    assert step["model_input"]["备选"] == json.loads(calls[0]["messages"][1]["content"])["备选"]
     assert request.edit_pipeline.snapshot() == saved["edit_pipeline"]
     row = history.load_details(interaction)["sections"][0]["items"][0]
     assert row["pipelineSteps"][-1]["time"] == "2.50 秒 · 已中止"
+    assert "先审图。" in row["pipelineSteps"][-1]["detail"]
+    assert "模型返回候选编号" not in row["pipelineSteps"][-1]["detail"]

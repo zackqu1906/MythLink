@@ -31,6 +31,43 @@ def seed_history(controller):
     return rows
 
 
+def test_polish_history_shows_draft_and_every_candidate_in_the_saved_request(inline_ui):
+    from PySide6.QtCore import QObject
+    from PySide6.QtTest import QTest
+    from proximic_ring.text_processing import LLMSettings, TextProcessingRequest, TextProcessingResult
+    from test_history_management import add_record
+
+    controller, _, _, root, _ = inline_ui
+    store = controller._voice_history
+    raw = '用 MISS 绘制，请张伟核对「飞书」。'
+    add_record(store, 7, raw)
+    glossary = ('张炜', '张巍', '张三', *(f'T{i}' for i in range(61)))
+    store.record_text_request(TextProcessingRequest(20, 7, 'polish', raw, LLMSettings(),
+        polish_candidates=(('Myth', 'miss'), ('张玮', ''), ('飞鼠', '飞书')), polish_glossary=glossary))
+    final = '请用 Myth 绘制，再请张玮核对「飞书」。'
+    store.record_llm_result(20, TextProcessingResult(20, 7, 'polish', raw, final, .1, True))
+    controller._refresh_voice_history_entries()
+    root.setProperty('currentPage', 4)
+    root.show()
+    QTest.qWait(100)
+    entry = visual_child(root.findChild(QObject, 'voiceHistoryList'), 'voiceHistoryEntry')
+    entry.setProperty('detailsVisible', True)
+    QTest.qWait(30)
+    for field, expected in {
+        'llm_0_asr_final': raw,
+        'llm_0_correction_draft': '用 Myth 绘制，请张伟核对「飞书」。',
+        'llm_0_options': 'MISS → Myth\n张伟 → 张玮\n张伟 → 张炜\n张伟 → 张巍',
+        'llm_0_alternatives': '张伟 → 张三',
+        'llm_0_personal_vocabulary': 'MISS → Myth（历史误识别：miss）\n张伟 → 张玮\n飞书 → 飞鼠（历史误识别：飞书）'
+                                     '\n张伟 → 张炜\n张伟 → 张巍\n张伟 → 张三',
+        'llm_0_glossary': '、'.join(glossary),
+        'llm_0_verbatim': '飞书',
+        'llm_0': final,
+    }.items():
+        widget = visual_child(entry, 'voiceHistoryDetail_' + field)
+        assert widget.isVisible() and widget.property('text') == expected
+
+
 @pytest.mark.parametrize("size", [(1440, 940), (940, 700)])
 @pytest.mark.parametrize("routing,variant", [
     ("manual", "six_class_v5"), ("auto", "six_class_v5"),
@@ -60,8 +97,11 @@ def test_history_details_open_once_for_both_modes(inline_ui, tmp_path, monkeypat
         target_text=source, routing_mode=routing, routed_edit_variant=variant,
         edit_pipeline={"route": "规则生成初稿 → 模型复核替换初稿", "steps": [
             {"kind": "rule", "label": "定位原词并生成替换初稿", "duration_ms": 0.25, "status": "completed"},
-            {"kind": "model", "label": "复核替换初稿", "duration_ms": 750, "status": "completed"},
+            {"kind": "model", "label": "复核替换初稿", "duration_ms": 750, "status": "completed",
+             "model_input": {"初稿": "我们明晚开会。", "各位置允许的写法": [["明晚"]]}},
         ]} if variant == "hybrid_edit_v1" else None,
+        edit_steps=({"name": "review_edit", "system_prompt": "测试提示", "output": '{"decision":"keep","modified_text":""}'},)
+            if variant == "hybrid_edit_v1" else (),
         edit_plan=EditPlan(("modify",)) if routing == "manual_routed_edit" and variant == "six_class_v5" else None,
         model_input={"utterance": "把今晚改成明晚", "editable_text": source, "screen_context": {}}))
     identifier = collector.interaction_id_for_session(7)
@@ -110,10 +150,14 @@ def test_history_details_open_once_for_both_modes(inline_ui, tmp_path, monkeypat
     QTest.qWait(220)
     panel = visual_child(entry, "voiceHistoryDetails")
     assert panel is not None and reads == [identifier]
+    assert visual_child(panel, "voiceHistoryDetail_llm_0_instruction").property("text") == "把今晚改成明晚"
+    assert visual_child(panel, "voiceHistoryDetail_llm_0_source").property("text") == source
     if variant == "hybrid_edit_v1":
         assert visual_child(panel, "voiceHistoryDetail_llm_0_pipeline").property("text") == "规则生成初稿 → 模型复核替换初稿"
         assert visual_child(panel, "voiceHistoryStepTime_llm_0_pipeline_0").property("text") == "0.25 毫秒"
         assert visual_child(panel, "voiceHistoryStepTime_llm_0_pipeline_1").property("text") == "750.00 毫秒"
+        detail = visual_child(panel, "voiceHistoryDetail_llm_0_pipeline_step_1").property("text")
+        assert "我们明晚开会。" in detail and "T1  明晚" in detail and "模型判断 · 保留初稿" in detail
     elif routing == "manual_routed_edit":
         assert visual_child(panel, "voiceHistoryClassification_llm_0").property("text") == "编辑分类：修改"
     assert visual_child(entry, "automaticVoiceDetailsToggle") is None
