@@ -10,7 +10,7 @@ from proximic_ring.text_processing.llm import OpenAICompatibleTextProcessor
 from test_context_preparation import SUMMARY_TEXT
 
 
-def test_voice_screen_ocr_always_uses_ark_flash(inline_ui, monkeypatch):
+def test_voice_screen_ocr_preserves_legacy_ark_flash_when_no_model_is_selected(inline_ui, monkeypatch):
     controller, *_ = inline_ui
     requests = []
     def respond(request, **kwargs):

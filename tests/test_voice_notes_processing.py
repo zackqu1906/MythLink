@@ -231,6 +231,9 @@ def test_recording_replay_matches_cloud_packet_duration(tmp_path, monkeypatch, n
         return False
 
     class Backend:
+        def set_session_context(self, context):
+            calls.append(context)
+
         def start(self):
             calls.append("start")
 
@@ -248,11 +251,16 @@ def test_recording_replay_matches_cloud_packet_duration(tmp_path, monkeypatch, n
     monkeypatch.setattr(voice_notes, "monotonic", lambda: current_time)
     monkeypatch.setattr(voice_notes, "asr_backend_kind", lambda _: "streaming")
     monkeypatch.setattr(voice_notes, "create_streaming_asr_backend", lambda *_: Backend())
-    controller = voice_notes.VoiceNotesController(tmp_path, settings, lambda *_: [])
+    snapshots = iter([['星河计划'], ['小魏']])
+    controller = voice_notes.VoiceNotesController(tmp_path, settings, lambda *_: [],
+                                                  hotwords_provider=lambda: next(snapshots))
     monkeypatch.setattr(controller._closed, "wait", advance)
     try:
         assert controller._transcribe(path, name, ASRBackendSettings()) == "转写结果\n转写结果"
-        assert calls == ["start", "start", "abort"]
+        if name == "volcengine":
+            assert calls == [{"hotwords": ["星河计划"]}, "start", {"hotwords": ["小魏"]}, "start", "abort"]
+        else:
+            assert calls == ["start", "start", "abort"]
         assert [samples for samples, _ in sent] == [3200] * 150 + [2000]
         assert [timestamp for _, timestamp in sent] == pytest.approx([i * interval for i in range(151)])
         assert [samples for samples, _ in finished] == [480000, 2000]

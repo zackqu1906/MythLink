@@ -220,7 +220,7 @@ Item {
                 noticeBackground: "#403521"
                 noticeBorder: "#665330"
                 Layout.fillWidth: true
-                text: "未开启屏幕录制权限，暂时无法显示窗口预览。仍可选择和切换窗口。权限可在设置的“系统与权限”中管理。"
+                text: "可先选择和切换窗口。开启屏幕录制权限后即可查看预览，请在「设置 → 设备与权限 → 系统权限」中管理。"
                 color: "#F2C66D"; font.pixelSize: 13; wrapMode: Text.Wrap
             }
 

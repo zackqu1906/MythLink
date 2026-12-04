@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 import json
 import logging
@@ -61,7 +62,7 @@ class HotwordController(QObject):
     def summary(self):
         entries = self.store.entries()
         enabled = sum(bool(e["enabled"]) for e in entries)
-        return f"{len(entries)} 个热词 · 语音识别选用 {len(self.store.snapshot())} 个 · 编辑词典启用 {enabled} 个"
+        return f"{len(entries)} 个热词 · {enabled} 个已启用 · {len(self.store.snapshot())} 个优先用于语音识别"
 
     @Property(str, notify=messageChanged)
     def message(self):
@@ -94,6 +95,9 @@ class HotwordController(QObject):
         self._show(message)
         return True
 
+    def import_legacy_words(self, words: Iterable[str]) -> bool:
+        return self._mutate(lambda: self.store.import_legacy_words(words))
+
     @Property(bool, notify=changed)
     def autoLearn(self):
         return self.store.auto_learn
@@ -108,7 +112,7 @@ class HotwordController(QObject):
 
     @Slot(str, result=bool)
     def add(self, word):
-        return self._mutate(lambda: self.store.add(word), "已添加，可用于语音识别、编辑和笔画联想。")
+        return self._mutate(lambda: self.store.add(word), "已添加。")
 
     @Slot(str, str, result=bool)
     def rename(self, entry_id, word):
@@ -128,7 +132,7 @@ class HotwordController(QObject):
 
     @Slot(str, str, result=bool)
     def move(self, entry_id, before_id):
-        return self._mutate(lambda: self.store.move(entry_id, before_id), "顺序已保存，从下一句开始生效。")
+        return self._mutate(lambda: self.store.move(entry_id, before_id), "顺序已保存。")
 
     @Slot("QVariantList", result="QVariantList")
     def previewSelection(self, entry_ids):

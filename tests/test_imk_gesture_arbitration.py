@@ -259,6 +259,69 @@ def test_system_undo_posts_to_routed_pid_without_rechecking_focus(imk_route, mon
     assert messages == [("system_undo_posted", {"event_tag": 91, "error": ""})]
 
 
+@pytest.mark.parametrize("gesture", ["swipe-left", "snap"])
+def test_keyboard_polish_consumes_configured_cancel_before_voice_undo(imk_route, monkeypatch, gesture):
+    c, _, inline, backend, sent, messages, _, data = imk_route
+    if gesture == "snap":
+        assert c.setGestureBinding("undo", 0, gesture)
+    inline._sentence_origin = data["front"]
+    inline._view.update(ready=True, phase="edited", can_system_undo=True, system_undo_trial=True, host_undo_tag=91)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("keyboard AI cancellation entered the regular undo or shortcut route")
+
+    monkeypatch.setattr(inline, "resume_gesture_failure", unexpected)
+    monkeypatch.setattr(inline, "post_system_undo", unexpected)
+    monkeypatch.setattr(backend, "capture", unexpected)
+    captured, cancelled = [], []
+    monkeypatch.setattr(c._keyboard_polish, "can_cancel_for_gesture", lambda created: captured.append(created) or True)
+    monkeypatch.setattr(c._keyboard_polish, "cancel_for_gesture", lambda created: cancelled.append(created) or True)
+    assert not request(c, gesture)
+    assert len(captured) == 1 and cancelled == captured
+    assert not sent and not messages
+
+
+def test_keyboard_polish_request_started_after_firmware_receipt_cannot_claim_gesture(imk_route, monkeypatch):
+    c, _, inline, _, sent, messages, _, data = imk_route
+    inline._sentence_origin = data["front"]
+    inline._view.update(ready=True, phase="edited", can_system_undo=True, system_undo_trial=True, host_undo_tag=91)
+    started = time.monotonic()
+    received_at = started - .1
+    seen, posted = [], []
+    monkeypatch.setattr(c._keyboard_polish, "can_cancel_for_gesture",
+                        lambda created: seen.append(created) or created >= started)
+    monkeypatch.setattr(c._keyboard_polish, "cancel_for_gesture",
+                        lambda _: pytest.fail("earlier gesture cancelled a newer request"))
+    monkeypatch.setattr(inline, "post_system_undo", lambda target, tag, **kwargs: posted.append(tag) or True)
+    event = SimpleNamespace(name="swipe-left", received_at=received_at)
+    assert not c.ringGestures.filter(event, False, c._disconnect_event)
+    QCoreApplication.processEvents()
+    assert seen == [received_at] and posted == [91]
+    assert not sent and not messages
+
+
+@pytest.mark.parametrize("change", ["target", "expired", "bindings", "connection"])
+def test_queued_keyboard_polish_cancel_cannot_fall_through_to_undo(imk_route, monkeypatch, change):
+    c, _, inline, _, sent, messages, _, data = imk_route
+    inline._sentence_origin = data["front"]
+    inline._view.update(ready=True, phase="edited", can_system_undo=True, system_undo_trial=True, host_undo_tag=91)
+    monkeypatch.setattr(inline, "post_system_undo", lambda *_: pytest.fail("stale gesture posted system undo"))
+    attempts = []
+    monkeypatch.setattr(c._keyboard_polish, "can_cancel_for_gesture", lambda _: True)
+    monkeypatch.setattr(c._keyboard_polish, "cancel_for_gesture", lambda created: attempts.append(created) or False)
+    assert not request(c, "swipe-left", deliver=False)
+    if change == "expired":
+        clock = time.monotonic
+        monkeypatch.setattr(time, "monotonic", lambda: clock() + 2)
+    elif change == "bindings":
+        assert c.setGestureBinding("undo", 0, "snap")
+    elif change == "connection":
+        c._disconnect_event = threading.Event()
+    QCoreApplication.processEvents()
+    assert len(attempts) == (1 if change == "target" else 0)
+    assert not sent and not messages
+
+
 def test_system_undo_foreground_timeout_drops_even_a_late_match(imk_route, monkeypatch):
     from proximic_ring.platforms.macos import wechat_native_keys
 

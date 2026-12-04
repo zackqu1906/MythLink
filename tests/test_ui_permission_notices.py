@@ -41,7 +41,7 @@ def test_home_only_shows_known_missing_relevant_permissions_and_recovers(inline_
     for kind in ('accessibility', 'bluetooth', 'microphone'):
         notice = visual_child(container, 'homePermission_'+kind)
         assert notice.property('actionText') == ''
-        assert '系统与权限' in notice.property('message')
+        assert '设备与权限 → 系统权限' in notice.property('message')
         point = notice.mapToScene(QPointF())
         assert point.x() >= root.property('sidebarWidth') and point.x() + notice.width() <= root.width()
     shot(root, tmp_path, f'home-permissions-{size[0]}.png')

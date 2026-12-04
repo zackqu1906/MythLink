@@ -93,6 +93,41 @@ def test_edit_saves_word_and_enabled_state_together_or_keeps_both(service, monke
     assert c.entries[0]["word"] == "张玮" and not c.entries[0]["enabled"]
 
 
+def test_legacy_asr_hotwords_import_into_shared_store_once_without_overwriting_choices(service, monkeypatch):
+    from proximic_ring.voice.app_runtime import _asr_context_provider, normalize_funasr_nano_hotwords
+    from proximic_ring.voice.hotwords import HotwordStore
+
+    c, _ = service
+    c.add("已停用")
+    c.setEnabled(c.entries[0]["id"], False)
+    c.add("已删除")
+    c.remove(c.entries[0]["id"])
+    c.add("现有优先")
+    legacy = normalize_funasr_nano_hotwords("已停用，已删除；现有优先\nＭｙｔｈ,myth,新词")
+    original = c.store.path.read_bytes()
+
+    def unavailable(*args):
+        raise OSError("保存失败")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("proximic_ring.voice.hotwords.os.replace", unavailable)
+        assert not c.import_legacy_words(legacy)
+        assert c.store.path.read_bytes() == original
+
+    assert c.import_legacy_words(legacy)
+    assert [entry["word"] for entry in c.entries] == ["现有优先", "已停用", "Myth", "新词"]
+    for backend in ("volcengine", "funasr_nano"):
+        context = _asr_context_provider(backend, lambda: {}, c.store.snapshot)
+        assert context()["hotwords"] == ["现有优先", "Myth", "新词"]
+
+    reloaded = HotwordStore(c.store.path)
+    assert reloaded.enabled_words() == ("现有优先", "Myth", "新词")
+    assert all(entry["manual"] for entry in reloaded.entries())
+    migrated = c.store.path.read_bytes()
+    assert c.import_legacy_words(legacy)
+    assert c.store.path.read_bytes() == migrated
+
+
 @pytest.mark.parametrize("action", ["undo", "disable", "close"])
 def test_late_extraction_cannot_readd_after_cancel(service, action):
     c, model = service

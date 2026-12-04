@@ -1,6 +1,7 @@
 """Persistent personal vocabulary, independent of optional interaction history."""
 from __future__ import annotations
 
+from collections.abc import Iterable
 from copy import deepcopy
 import json
 import logging
@@ -20,6 +21,7 @@ from .polish_vocabulary import PolishVocabulary, confirmed_asr_form, review_form
 # Seed's bidirectional endpoint documents 100 tokens. Without its tokenizer,
 # Use UTF-8 bytes as a conservative proxy, not an exact Seed token count.
 HOTWORD_BUDGET = 90
+ASR_HOTWORD_BACKENDS = frozenset({"volcengine", "funasr_nano"})
 MAX_WORD_CHARS = 40
 STROKE_CONTEXT_CHARS = MAX_WORD_CHARS + 1  # Keep a trailing space or an ASCII word boundary.
 
@@ -159,11 +161,12 @@ class HotwordStore:
                 bool(entry["manual"]), entry["word"])
 
     def snapshot(self) -> list[str]:
+        """Return the prioritized shortlist for ASR engines that support hotword bias."""
         with self._lock:
             return list(self._selected)
 
     def enabled_words(self) -> tuple[str, ...]:
-        """Full vocabulary for local editing, independent of the ASR request budget."""
+        """Return all enabled words, independent of the ASR request budget."""
         with self._lock:
             return self._enabled_words
 
@@ -248,6 +251,22 @@ class HotwordStore:
                 entry.update(word=word, manual=True, enabled=True, updated_at=time.time())
             else:
                 state["entries"].insert(0, self._entry(word, manual=True))
+        return self._change(mutate)
+
+    def import_legacy_words(self, words: Iterable[str]) -> bool:
+        """Append previously configured Fun-ASR words without changing existing choices."""
+        def mutate(state):
+            known = {entry["word"].casefold() for entry in state["entries"]}
+            known.update(state["blocked"])
+            for value in words:
+                try:
+                    word = normalize_word(value)
+                except ValueError:
+                    continue
+                key = word.casefold()
+                if key not in known:
+                    state["entries"].append(self._entry(word, manual=True))
+                    known.add(key)
         return self._change(mutate)
 
     @staticmethod

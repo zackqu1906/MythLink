@@ -222,10 +222,20 @@ def filter_context(context):
     return ScreenContext({**metadata, **filtered, "processing": "filtered"}, evidence=evidence)
 
 
-def capture_context(target):
+def _front_window(CG, pid):
+    windows = CG.CGWindowListCopyWindowInfo(CG.kCGWindowListOptionOnScreenOnly, CG.kCGNullWindowID) or []
+    return next((w for w in windows if int(w.get(CG.kCGWindowOwnerPID, 0)) == pid
+                 and int(w.get(CG.kCGWindowLayer, -1)) == 0
+                 and float(w.get(CG.kCGWindowBounds, {}).get("Width", 0)) > 200
+                 and float(w.get(CG.kCGWindowBounds, {}).get("Height", 0)) > 200), None)
+
+
+def capture_context(target, *, include_screenshot=True, cancelled=lambda: False):
     application = str(getattr(target, "process_name", "") or "")
     if sys.platform != "darwin" or not application:
         return unavailable("当前平台或目标不支持截图上文", application)
+    if cancelled():
+        return unavailable("已取消截图上文", application)
     import objc
     import Quartz as CG
     import ScreenCaptureKit as SC
@@ -242,22 +252,20 @@ def capture_context(target):
         application_name = str(front.localizedName() or "")
         if getattr(target, "process_id", 0) and int(target.process_id) != pid:
             return unavailable("目标应用进程已变化", bundle)
-        windows = CG.CGWindowListCopyWindowInfo(CG.kCGWindowListOptionOnScreenOnly, CG.kCGNullWindowID)
-        owned = [w for w in windows if int(w.get(CG.kCGWindowOwnerPID, 0)) == pid
-                 and int(w.get(CG.kCGWindowLayer, -1)) == 0
-                 and float(w.get(CG.kCGWindowBounds, {}).get("Width", 0)) > 200
-                 and float(w.get(CG.kCGWindowBounds, {}).get("Height", 0)) > 200]
-        if not owned:
+        front_window = _front_window(CG, pid)
+        if front_window is None:
             return unavailable("未找到目标聊天窗口", bundle)
-        window_id = int(owned[0][CG.kCGWindowNumber])
+        window_id = int(front_window[CG.kCGWindowNumber])
         if getattr(target, "window_handle", 0) and int(target.window_handle) != window_id:
             return unavailable("目标窗口已变化", bundle)
         from ..browser_bridge.provenance import snapshot as browser_snapshot, same_page
-        website_before = browser_snapshot(bundle)
+        website_before = browser_snapshot(bundle) if include_screenshot else None
         content = _await(lambda cb: SC.SCShareableContent.getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler_(True, True, cb))
         window = next((w for w in content.windows() if int(w.windowID()) == window_id), None)
         if window is None or int(window.owningApplication().processID()) != pid:
             return unavailable("目标窗口已变化", bundle)
+        if cancelled():
+            return unavailable("已取消截图上文", bundle)
         manager = compatibility.screenshot_manager(SC)
         if manager is None:
             image = compatibility.legacy_window_image(CG, window_id)
@@ -271,8 +279,15 @@ def capture_context(target):
                 config.setIgnoreShadowsSingleWindow_(True)
             content_filter = SC.SCContentFilter.alloc().initWithDesktopIndependentWindow_(window)
             image = _await(lambda cb: manager.captureImageWithFilter_configuration_completionHandler_(content_filter, config, cb))
-        if image is None or NSWorkspace.sharedWorkspace().frontmostApplication().processIdentifier() != pid:
+        current = NSWorkspace.sharedWorkspace().frontmostApplication()
+        if image is None or current is None or current.processIdentifier() != pid:
             return unavailable("截图期间目标应用已变化", bundle)
+        if not include_screenshot:
+            current_window = _front_window(CG, pid)
+            if current_window is None or int(current_window[CG.kCGWindowNumber]) != window_id:
+                return unavailable("截图期间目标窗口已变化", bundle)
+        if cancelled():
+            return unavailable("已取消截图上文", bundle)
         captured = time.perf_counter()
         captured_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
         website_after = browser_snapshot(bundle) if website_before else None
@@ -281,8 +296,10 @@ def capture_context(target):
             result = recognize_image(image, bundle)
         except Exception as exc:
             result = unavailable(str(exc), bundle)
+        if cancelled():
+            return unavailable("已取消截图上文", bundle)
         result = ScreenContext(result, evidence=getattr(result, "evidence", {}))
-        sharing_state = owned[0].get(CG.kCGWindowSharingState)
+        sharing_state = front_window.get(CG.kCGWindowSharingState)
         if result.get("error_code") == "transparent_window_capture" and sharing_state == 0:
             result["reason"] += "（系统报告该窗口不可共享）"
         result.update(application_name=application_name,
@@ -292,13 +309,14 @@ def capture_context(target):
                                image_height=int(CG.CGImageGetHeight(image)), capture_scope="target_window",
                                capture_method="screen_capture_kit_window" if manager else "legacy_window",
                                window_sharing_state=sharing_state)
-        if same_page(website_before, website_after):
-            result.evidence["website_evidence"] = dict(application=bundle, website=website_before["website"],
-                source="browser_extension", captured_at=captured_at, page=website_before["page"])
-        try:
-            result.evidence["screenshot_png"] = _encode_png(image)
-        except Exception as exc:
-            result.evidence["screenshot_error"] = str(exc)
+        if include_screenshot:
+            if same_page(website_before, website_after):
+                result.evidence["website_evidence"] = dict(application=bundle, website=website_before["website"],
+                    source="browser_extension", captured_at=captured_at, page=website_before["page"])
+            try:
+                result.evidence["screenshot_png"] = _encode_png(image)
+            except Exception as exc:
+                result.evidence["screenshot_error"] = str(exc)
         return result
 
 
@@ -320,11 +338,16 @@ class ScreenContextProvider:
         self._capture = capture or capture_context
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="VoiceScreenContext")
 
-    def prefetch(self, target):
+    def prefetch(self, target, *, include_screenshot=True, cancelled=None):
         requested_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+        capture_options = {}
+        if not include_screenshot:
+            capture_options["include_screenshot"] = False
+        if cancelled is not None:
+            capture_options["cancelled"] = cancelled
         def work():
             try:
-                context = self._capture(target)
+                context = self._capture(target, **capture_options)
             except Exception as exc:
                 context = unavailable(str(exc), str(getattr(target, "process_name", "")))
             context["requested_at"] = requested_at

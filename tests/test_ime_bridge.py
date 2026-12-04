@@ -53,19 +53,22 @@ def test_keyboard_polish_routes_correlated_messages_and_pins_reply_epoch(bridge)
     sock, stream = connect(server)
     try:
         epoch = receive(stream)["epoch"]
-        request = dict(type="keyboard_polish_request", epoch=epoch, client_id="text-field",
-                       request_id="polish-id", text="上下文变了", context_before="会议中", context_after="。")
-        cancel = dict(type="keyboard_polish_cancel", epoch=epoch, client_id="text-field", request_id="polish-id")
+        identity = dict(epoch=epoch, client_id="text-field", request_id="polish-id")
+        request = dict(type="keyboard_polish_request", **identity, text="上下文变了", context_before="会议中",
+                       context_after="。", supports_polish_status=True)
         send(stream, request)
+        wait_until(lambda: request in messages)
+        for reply in (
+            dict(type="keyboard_polish_started", **identity),
+            dict(type="keyboard_polish_result", **identity, suggestions=["语境有所变化"]),
+            dict(type="keyboard_polish_dismiss", **identity),
+        ):
+            assert not server.send({**reply, "epoch": "old"})
+            assert server.send(reply)
+            assert receive(stream) == reply
+        cancel = dict(type="keyboard_polish_cancel", **identity)
         send(stream, cancel)
-        wait_until(lambda: cancel in messages)
-        assert messages[-2:] == [request, cancel]
-
-        result = dict(type="keyboard_polish_result", epoch=epoch, client_id="text-field",
-                      request_id="polish-id", suggestions=["语境有所变化"])
-        assert not server.send({**result, "epoch": "old"})
-        assert server.send(result)
-        assert receive(stream) == result
+        wait_until(lambda: messages[-1] == cancel)
     finally:
         stream.close()
         sock.close()

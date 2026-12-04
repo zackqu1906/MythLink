@@ -29,6 +29,7 @@ from ..audio.reconfiguration import AudioInputPipeline
 from ..audio.live_audio_settings import LiveAudioSettings
 from ..cli import _build_detector, _build_session_controller
 from .detection.events import Stage2Event
+from .hotwords import ASR_HOTWORD_BACKENDS
 from ..gestures.gesture_settings import BoundGestureEvent, GestureBindings
 from .runner import format_event
 
@@ -139,7 +140,7 @@ def _with_hotwords(context_provider, hotwords_provider):
 
 def _asr_context_provider(backend, ime_context_provider, hotwords_provider):
     context = _volcengine_context_provider(ime_context_provider) if backend == "volcengine" else None
-    if hotwords_provider is not None and backend in {"volcengine", "funasr_nano"}:
+    if hotwords_provider is not None and backend in ASR_HOTWORD_BACKENDS:
         return _with_hotwords(context, hotwords_provider)
     return context
 

@@ -7,11 +7,15 @@ from PySide6.QtCore import QObject, QMetaObject
 from PySide6.QtTest import QTest
 
 from test_inline_ui import inline_ui
+from test_ui_service_settings import (
+    choose_model, click, edit_provider, item, open_category, save_provider, set_provider_field,
+)
 
 
 @pytest.mark.parametrize("trigger", ["button", "gesture"])
-def test_first_voice_use_opens_settings_and_prepares_only_after_confirmation(inline_ui, trigger):
+def test_first_voice_use_opens_settings_and_prepares_only_after_confirmation(inline_ui, trigger, monkeypatch):
     c, _, _, root, event = inline_ui
+    monkeypatch.delenv("VOLC_ASR_API_KEY", raising=False)
     event(phase="idle", ready=True, utterance_id="")
     c._connected = c._runtime_active = True
     c._recognition_enabled = False
@@ -32,45 +36,55 @@ def test_first_voice_use_opens_settings_and_prepares_only_after_confirmation(inl
     else:
         QMetaObject.invokeMethod(root.findChild(QObject, "voiceRecognitionButton"), "click")
     QTest.qWait(100)
-    backend = root.findChild(QObject, "asrBackendCombo")
-    key = root.findChild(QObject, "asrApiKeyField")
-    enable = root.findChild(QObject, "enableConfiguredVoiceButton")
-    assert dialog.property("visible") and backend.property("visible") and backend.property("enabled")
+    assert dialog.property("visible") and dialog.property("selectedCategory") == "audio"
+    assert item(root, "speechModelPicker").property("visible") and item(root, "speechModelPicker").property("enabled")
+    assert item(root, "enableVoiceFromAudioSettingsButton").property("visible")
     assert not c._retry_voice_event.is_set() and not c.recognitionEnabled
     assert not c._settings.contains("asr/configuredBackend")
 
-    c.asrBackend = "volcengine"
-    QTest.qWait(20)
-    QMetaObject.invokeMethod(enable, "click")
+    choose_model(root, "speechModelPicker", "manage")
+    assert dialog.property("selectedCategory") == "advanced"
+    edit_provider(root, "asr", "volcengine")
+    assert item(root, "modelProviderField_apiKey").property("text") == ""
+    set_provider_field(root, "apiKey", "expired-test-key")
+    save_provider(root)
+    open_category(root, "settingsAudioEntry")
+    choose_model(root, "speechModelPicker", "volcengine:seedasr-streaming")
+    assert c.asrBackend == "volcengine" and not c._retry_voice_event.is_set()
+    assert c._settings.value("modelSelection/speech") == "volcengine:seedasr-streaming"
+    click(root, "enableVoiceFromAudioSettingsButton")
     assert c.voiceRetryPending and c._retry_voice_event.is_set()
-    assert not backend.property("enabled")
+    assert not item(root, "speechModelPicker").property("enabled")
     c._retry_voice_event.clear()
-    c._apply_runtime_voice_availability(c._disconnect_event, "尚未配置线上语音模型 API Key")
+    c._apply_runtime_voice_availability(c._disconnect_event, "线上语音模型 API Key 已失效")
     QTest.qWait(20)
     assert c.connected and not c.recognitionEnabled
     assert not c._disconnect_event.is_set() and not c._recognition_event.is_set()
     assert c._bool_setting("input/voiceEnabled", False)
     assert "API Key" in c.voiceRuntimeError and "Ring 保持连接" in c.statusDetail
-    assert backend.property("enabled")
-    assert key.property("enabled")
-    key.setProperty("text", "new-test-key")
-    QMetaObject.invokeMethod(key, "editingFinished")
+    assert item(root, "speechModelPicker").property("enabled")
+    choose_model(root, "speechModelPicker", "manage")
+    edit_provider(root, "asr", "volcengine")
+    set_provider_field(root, "apiKey", "new-test-key")
+    save_provider(root)
     assert c.asrApiKey == "new-test-key"
+    open_category(root, "settingsAudioEntry")
 
     c.startRecognition(remember=False)
     assert not c._retry_voice_event.is_set()  # Preference restore never spins retries.
-    QMetaObject.invokeMethod(enable, "click")
+    click(root, "enableVoiceFromAudioSettingsButton")
     QTest.qWait(20)
     assert c.voiceRetryPending and c._retry_voice_event.is_set()
     assert c.connected and not c.recognitionEnabled
-    assert not backend.property("enabled") and not key.property("enabled")
+    assert not item(root, "speechModelPicker").property("enabled")
+    assert not item(root, "enableVoiceFromAudioSettingsButton").property("enabled")
     c._retry_voice_event.clear()
     c._apply_runtime_voice_availability(c._disconnect_event, "")
     QTest.qWait(20)
     assert c.recognitionEnabled and c._recognition_event.is_set()
     assert c.connected and not c.voiceRetryPending and not c.voiceRuntimeError
     assert c._settings.value("asr/configuredBackend") == "volcengine"
-    assert not backend.property("enabled")
+    assert not item(root, "speechModelPicker").property("enabled")
 
 
 def test_voice_failure_from_an_old_connection_cannot_pause_current_voice(inline_ui):

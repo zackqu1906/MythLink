@@ -1,7 +1,7 @@
-"""Shared OCR → organized text → compact DeepSeek context, once per capture.
+"""Shared OCR → organized text → compact model context, once per capture.
 
-The raw capture belongs to history. This separate future is consumed only when
-the per-utterance OCR-input switch is enabled; it never replaces raw evidence.
+The caller chooses whether to keep raw capture evidence. A separate future
+exposes the compact context when the OCR-input switch is enabled.
 """
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError
 from dataclasses import replace
@@ -11,6 +11,7 @@ import threading
 import time
 
 from .screen_context import CHAT_APPS, ScreenContext, filter_context, unavailable
+from .model import LLM_PROVIDER_LOCAL
 from .qwen_thinking import text_thinking_budget
 
 CONTEXT_PROMPT_VERSION = "ocr-dialogue-speakers-v8"
@@ -204,15 +205,19 @@ class ContextPreparationProvider:
         self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="VoiceOCRSummary")
         self._closed = threading.Event()
 
-    def prefetch(self, capture, settings):
+    def prefetch(self, capture, settings, *, cancelled=None):
         result = PreparedContext()
+        options = {"cancelled": cancelled} if cancelled is not None else {}
 
         def complete(raw):
             try:
                 raw = raw.result() if hasattr(raw, "result") else raw
                 if self._closed.is_set():
                     raise RuntimeError("OCR 上文服务已关闭")
-                job = self._pool.submit(self.prepare, raw, settings)
+                if cancelled is not None and cancelled():
+                    result.set_result(unavailable("已取消 OCR 上文整理"))
+                    return
+                job = self._pool.submit(self.prepare, raw, settings, **options)
                 def finished(job):
                     try:
                         context = job.result()
@@ -229,7 +234,7 @@ class ContextPreparationProvider:
             complete(capture)
         return result
 
-    def prepare(self, raw, settings):
+    def prepare(self, raw, settings, *, cancelled=lambda: False):
         started = time.perf_counter()
         if not isinstance(raw, dict):
             raw = unavailable("截图未返回有效 OCR 数据")
@@ -238,11 +243,11 @@ class ContextPreparationProvider:
                  "input": None, "raw_output": "", "status": "unavailable"}
         application = raw.get("application", "")
         try:
+            if self._closed.is_set() or cancelled():
+                raise RuntimeError("已取消 OCR 上文整理")
             if raw.get("status") != "ok":
                 raise ValueError(raw.get("reason") or ("截图已完成，但未识别到文字"
                     if raw.get("status") == "empty" else "未取得有效 OCR"))
-            if not settings.supports_routed_edit:
-                raise ValueError("OCR 上文整理需要百炼 Qwen 或火山方舟 DeepSeek 模型")
             settings = replace(settings, enabled=True, timeout_s=min(settings.timeout_s, 10.0))
             settings.validate()
             lines = [line for line in getattr(raw, "evidence", {}).get("ocr_lines", [])
@@ -258,6 +263,12 @@ class ContextPreparationProvider:
             content = json.dumps(packed, ensure_ascii=False, separators=(",", ":"))
             if len(content) > 24000:
                 raise ValueError("OCR 内容过长，未发送上文整理请求")
+            if self._closed.is_set() or cancelled():
+                raise RuntimeError("已取消 OCR 上文整理")
+            if settings.provider == LLM_PROVIDER_LOCAL and settings.local_auto_start:
+                self._processor._ensure_local_server(settings)
+            if self._closed.is_set() or cancelled():
+                raise RuntimeError("已取消 OCR 上文整理")
             trace["input"] = packed
             trace["raw_output"] = self._processor._request_chat(
                 settings, system_prompt=CONTEXT_PROMPT, user_content=content,

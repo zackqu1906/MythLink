@@ -88,7 +88,8 @@ ApplicationWindow {
     property int currentPage: 0
     // Keep association features implemented, but hide their UI surfaces.
     readonly property bool associationUiVisible: false
-    readonly property var pageTitles: ["我的 Ring", "听写与编辑", "手势控制", "平面触控", "历史记录", "自动锁屏", "录音", "待办", "备忘"]
+    readonly property int hotwordPage: 9
+    readonly property var pageTitles: ["我的 Ring", "听写与编辑", "手势控制", "平面触控", "历史记录", "自动锁屏", "录音", "待办", "备忘", "热词库"]
     readonly property bool voiceNotesPageActive: currentPage >= 6 && currentPage <= 8
     readonly property int sidebarWidth: 220
     // ApplicationWindow keeps content below the native traffic lights via its
@@ -104,6 +105,9 @@ ApplicationWindow {
     function showVoice(history) {
         currentPage = history ? 4 : 1
         Qt.callLater(function() { mainPageScroll.contentItem.contentY = 0 })
+    }
+    function showHotwordLibrary() {
+        currentPage = hotwordPage
     }
     function showPreferences(section) {
         showSettingsCategory(section === 0 ? "account" : section === 2 ? "help" : "general")
@@ -135,13 +139,11 @@ ApplicationWindow {
         runtimeSettingsDialog.navigate(page)
     }
     function showAdvancedSettings(section) {
+        showModelSetup(section === 4 ? "asr" : "llm")
+    }
+    function showModelSetup(kind) {
         showSettingsCategory("advanced")
-        Qt.callLater(function() {
-            var flick = runtimeSettingsScroll.contentItem
-            flick.contentY = section === 5
-                ? Math.min(settingsOverview.advancedTextPosition,
-                           Math.max(0, flick.contentHeight - flick.height)) : 0
-        })
+        settingsOverview.showModelCatalog(kind)
     }
     function showKeyboardSettings() {
         showSettingsCategory("keyboard")
@@ -301,12 +303,7 @@ ApplicationWindow {
             root.show()
             root.raise()
             root.requestActivate()
-            root.showAdvancedSettings(4)
-            Qt.callLater(function() {
-                var flick = runtimeSettingsScroll.contentItem
-                flick.contentY = Math.min(settingsOverview.advancedSpeechPosition,
-                                          Math.max(0, flick.contentHeight - flick.height))
-            })
+            root.showSettingsCategory("audio")
         }
     }
 
@@ -747,6 +744,13 @@ ApplicationWindow {
                         }
                         Rectangle { x: 22; y: 4; width: 1; height: parent.height - noteRoutes.rowHeight / 2 - y; color: "#A7AFBF" }
                     }
+                    FigmaNavItem {
+                        objectName: "hotwordNavigationEntry"
+                        width: routes.width; text: "热词库"
+                        iconAsset: "../assets/figma/icon-vocabulary.svg"
+                        checked: root.currentPage === root.hotwordPage
+                        onClicked: root.showHotwordLibrary()
+                    }
                     FigmaNavItem { objectName: "mainNav3"; width: routes.width; text: "平面触控"; symbol: "pointer"; checked: root.currentPage === 3; onClicked: root.currentPage = 3 }
                     FigmaNavItem { objectName: "mainNav5"; width: routes.width; text: "自动锁屏"; symbol: "lock"; checked: root.currentPage === 5; onClicked: root.currentPage = 5 }
                 }
@@ -792,7 +796,7 @@ ApplicationWindow {
                     height: (root.currentPage === 1 || root.currentPage === 2) ? 24 : implicitHeight
                     verticalAlignment: Text.AlignVCenter
                     width: parent.width; elide: Text.ElideRight
-                    text: root.currentPage === 2 ? "为不同场景配置戒指手势" : root.currentPage === 1 ? "语音手势、热词与输入测试" : root.currentPage === 3 ? "光标偏好调节，笔画输入测试" : root.currentPage === 4 ? "查找听写与修改的结果" : root.currentPage === 5 ? "离开后锁屏，使用所选手势解锁" : "查看手势与应用操作的对应关系"
+                    text: root.currentPage === 2 ? "为不同场景配置戒指手势" : root.currentPage === 1 ? "语音手势与输入测试" : root.currentPage === 3 ? "光标偏好调节，笔画输入测试" : root.currentPage === 4 ? "查找听写与修改的结果" : root.currentPage === 5 ? "离开后锁屏，使用所选手势解锁" : "查看手势与应用操作的对应关系"
                     color: uiTheme.muted; font.pixelSize: (root.currentPage === 1 || root.currentPage === 2) ? 16 : 14
                 }
             }
@@ -830,7 +834,7 @@ ApplicationWindow {
             FigmaAction {
                 id: deviceEntry
                 objectName: "headerDeviceEntry"
-                visible: root.currentPage !== 0
+                visible: root.currentPage !== 0 && root.currentPage !== root.hotwordPage
                 anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
                 anchors.verticalCenterOffset: (root.currentPage === 1 || root.currentPage === 2) ? 2 - root.topPadding / 2 : 0
                 implicitWidth: (root.currentPage === 1 || root.currentPage === 2) ? 208 : Math.max(129, implicitContentWidth + leftPadding + rightPadding)
@@ -924,7 +928,17 @@ ApplicationWindow {
         controller: appController
         onHomeRequested: root.currentPage = 0
         onHistoryRequested: root.showVoice(true)
+        onHotwordLibraryRequested: root.showHotwordLibrary()
         onTutorialRequested: tutorialPreview.open()
+    }
+
+    HotwordSettings {
+        objectName: "personalHotwordSettings"
+        parent: pageBody; anchors.fill: parent
+        visible: root.currentPage === root.hotwordPage
+        service: appController.hotwords
+        keyboardAvailable: appController.inlineInput.keyboardSettingsAvailable
+        voiceBiasAvailable: appController.voiceHotwordBiasAvailable
     }
 
     LockPage {
@@ -939,6 +953,7 @@ ApplicationWindow {
         parent: pageBody; anchors.fill: parent
         visible: root.currentPage === 6
         notes: appController.voiceNotes || null
+        onModelSettingsRequested: root.showSettingsCategory("notes")
     }
 
     VoiceMemosPage {
@@ -960,23 +975,18 @@ ApplicationWindow {
             categories: [
                 { key: "account", text: "账户", icon: "account", objectName: "preferencesNav0" },
                 { key: "general", text: "通用", icon: "preference-settings", objectName: "preferencesNav1" },
-                { key: "audio", text: "语音输入", icon: "mic", objectName: "settingsAudioEntry" },
+                { key: "audio", text: "语音", icon: "mic", objectName: "settingsAudioEntry" },
                 { key: "keyboard", text: "键盘输入", icon: "keyboard", objectName: "settingsKeyboardInputEntry",
                     available: appController.inlineInput.keyboardSettingsAvailable },
-                { key: "keyboardAi", text: "键盘 AI", icon: "operation", objectName: "keyboardAiSettingsButton",
-                    available: appController.inlineInput.keyboardSettingsAvailable },
                 { key: "gesture", text: "手势", icon: "gesture", objectName: "settingsGesturesEntry" },
-                { key: "advanced", text: "识别与模型", icon: "pointer", objectName: "advancedSettingsButton" },
-                { key: "firmware", text: "戒指", icon: "ring", objectName: "settingsFirmwareEntry" },
+                { key: "advanced", text: "模型", icon: "models", objectName: "advancedSettingsButton" },
                 { key: "agent", text: "Agent", icon: "operation", objectName: "settingsAgentEntry" },
-                { key: "browser", text: "浏览器", icon: "wifi", objectName: "settingsBrowserEntry",
-                    available: Qt.platform.os === "osx" },
-                { key: "permissions", text: "系统与权限", icon: "lock", objectName: "settingsPermissionsEntry",
-                    available: Qt.platform.os === "osx" || appController.inlineInput.windowsInputMethodSetup },
+                { key: "devices", text: "设备与权限", icon: "lock", objectName: "settingsPermissionsEntry" },
                 { key: "records", text: "记录与导出", icon: "history", objectName: "settingsRecordsEntry" },
                 { key: "help", text: "帮助", icon: "preference-help", objectName: "preferencesNav2" }
             ]
-            selectedCategory: section === 0 ? "account" : section === 2 ? "help" : settingsOverview.expandedSection
+            selectedCategory: section === 0 ? "account" : section === 2 ? "help"
+                : settingsOverview.sidebarCategory
             title: {
                 if (section === 0) return accountPage.title
                 if (section === 1 && currentPage === 7) return "应用快捷键"
@@ -989,7 +999,10 @@ ApplicationWindow {
             closeObjectName: "settingsApplyButton"
             onBackRequested: goBack()
             onCloseRequested: applyAndClose()
-            onCategoryRequested: category => showCategory(category)
+            onCategoryRequested: category => {
+                if (section === 1 && currentPage === 0 && selectedCategory === category) return
+                showCategory(category)
+            }
             onClosed: {
                 appController.appGestures.recording = false
                 appController.inlineInput.permissions.cancelScreenPreview()
@@ -1026,12 +1039,13 @@ ApplicationWindow {
                     helpCenterOpen = false
                     return
                 }
-                const page = category === "gesture" ? 2 : 0
-                if (section === 1 && settingsOverview.expandedSection === category && currentPage === page) return
+                const subsection = settingsOverview.defaultSubsectionFor(category)
+                const page = subsection === "gesture" ? 2 : 0
+                if (section === 1 && settingsOverview.expandedSection === subsection && currentPage === page) return
                 showSection(1)
                 navigate(page)
-                settingsOverview.expandedSection = category
-                if (category === "permissions" && Qt.platform.os === "osx")
+                settingsOverview.expandedSection = subsection
+                if (subsection === "permissions" && Qt.platform.os === "osx")
                     appController.inlineInput.permissions.refreshScreenRecording()
             }
             closePolicy: Popup.CloseOnEscape
@@ -1106,18 +1120,22 @@ ApplicationWindow {
                             Layout.rightMargin: 12
                             visible: runtimeSettingsDialog.currentPage === 0
                             controller: appController
+                            onSubsectionRequested: subsection => runtimeSettingsDialog.showCategory(subsection)
                             onBrowserSetupRequested: function(browser) { root.showBrowserSetup(browser) }
                             onDetailRequested: function(page) {
                                 if (page === 12) { runtimeSettingsDialog.close(); root.currentPage = 2 }
                                 else if (page === 9) { runtimeSettingsDialog.close(); root.currentPage = 5 }
-                                else if (page === 10 || page === 11) {
+                                else if (page === 10) {
                                     runtimeSettingsDialog.close()
-                                    root.showVoice(page === 10)
-                                    if (page === 11) Qt.callLater(mainPageScroll.showHotwords)
+                                    root.showVoice(true)
                                 }
                                 else runtimeSettingsDialog.navigate(page)
                             }
-                            onAdvancedSettingsRequested: page => root.showAdvancedSettings(page)
+                            onModelSetupRequested: kind => root.showModelSetup(kind)
+                            onHotwordLibraryRequested: {
+                                runtimeSettingsDialog.close()
+                                root.showHotwordLibrary()
+                            }
                             onGpuSetupRequested: gpuInstallDialog.open()
                             onLogRequested: { runtimeSettingsDialog.saveCurrentEditor(); runtimeLogDialog.open() }
                             onVoiceHistoryRequested: { runtimeSettingsDialog.applyAndClose(); root.currentPage = 4 }

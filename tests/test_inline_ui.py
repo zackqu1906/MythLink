@@ -223,6 +223,8 @@ def test_settings_pages_and_sidebar_fit_small_window(inline_ui):
     QTest.qWait(160)
     advanced = root.findChild(QObject, "advancedSettingsPage")
     assert advanced.property("visible") and dialog.property("opened")
+    assert root.findChild(QQuickItem, "modelCatalog").isVisible()
+    QMetaObject.invokeMethod(visual_child(root.contentItem(), "modelToolsButton"), "clicked")
     for index in (4, 5):
         assert root.findChild(QQuickItem, f"settingsPage{index}").isVisible()
     done = visual_child(root.contentItem(), "preferencesNav1")
@@ -1320,6 +1322,7 @@ def test_clef_settings_surface_is_in_service_settings(inline_ui, monkeypatch):
     root.show()
     QMetaObject.invokeMethod(root, 'showAdvancedSettings', Q_ARG('QVariant', 4))
     QTest.qWait(200)
+    QMetaObject.invokeMethod(root.findChild(QObject, 'modelToolsButton'), 'clicked')
     root.grabWindow()
     QTest.qWait(250)
     assert root.findChild(QObject, 'clefServerHost').property('visible')

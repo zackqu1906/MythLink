@@ -9,7 +9,6 @@ UiScrollView {
     required property var controller
     property bool associationUiVisible: false
     property bool historyOnly: false
-    property bool hotwordsExpanded: false
     readonly property var historyModel: controller.filteredVoiceHistoryModel
     readonly property bool historyFiltered: historySearch.text.trim().length > 0
         || historyModel.modeFilter !== "all" || historyModel.outcomeFilter !== "all"
@@ -18,6 +17,7 @@ UiScrollView {
     onHistoryOnlyChanged: if (historyOnly && controller) { controller.voicePractice.cancel(); voiceGestureDialog.close() }
     signal homeRequested()
     signal historyRequested()
+    signal hotwordLibraryRequested()
     signal tutorialRequested()
     FigmaTheme { id: theme }
     VoiceHistoryTheme { id: historyTheme }
@@ -64,18 +64,6 @@ UiScrollView {
         }
     }
     function scrollToHistory() { historyRequested() }
-    function showHotwords() {
-        hotwordsExpanded = true
-        hotwordDialog.open()
-    }
-    function toggleHotwords() {
-        if (!hotwordsExpanded) showHotwords()
-        else {
-            hotwordsExpanded = false
-            hotwordLibrary.cancelDrag()
-            hotwordDialog.close()
-        }
-    }
     readonly property var currentVoiceBindings: {
         var rows = controller.voiceGestureConfiguration
         var combined = rows.some(function(row) { return row.voiceAction === "start_end" && row.gesture.length > 0 })
@@ -118,7 +106,7 @@ UiScrollView {
                         controller: page.controller
                     }
                     Item { Layout.fillWidth: true }
-                    WorkbenchNavigation { objectName: "voiceHotwordLibraryButton"; Layout.alignment: Qt.AlignTop; text: "热词库"; onClicked: page.toggleHotwords() }
+                    WorkbenchNavigation { objectName: "voiceHotwordLibraryButton"; Layout.alignment: Qt.AlignTop; text: "热词库"; onClicked: page.hotwordLibraryRequested() }
                     WorkbenchNavigation { objectName: "openVoiceGestureSettingsButton"; Layout.alignment: Qt.AlignTop; text: "配置手势"; onClicked: page.configureGestures() }
                 }
                 Label {
@@ -193,7 +181,7 @@ UiScrollView {
                     FigmaAction { objectName: "voiceHomeButton"; visible: !page.controller.connected; text: "返回首页"; onClicked: page.homeRequested() }
                 }
                 Label { objectName: "voiceStatusDetail"; Layout.fillWidth: true; visible: page.controller.voiceRetryPending || page.controller.voiceRuntimeError.length > 0 || page.controller.statusKind === "error"; text: page.controller.voiceRuntimeError || page.controller.statusDetail; font.pixelSize: 14; color: page.controller.statusKind === "error" ? theme.warning : theme.muted; wrapMode: Text.Wrap }
-                PermissionNotice { objectName: "accessibilityPermissionWarning"; Layout.fillWidth: true; actionText: ""; message: page.controller.inlineInput.permissions.accessibilityWarningText ? page.controller.inlineInput.permissions.accessibilityWarningText + " 请在设置的“系统与权限”中管理。" : "" }
+                PermissionNotice { objectName: "accessibilityPermissionWarning"; Layout.fillWidth: true; actionText: ""; message: page.controller.inlineInput.permissions.accessibilityWarningText ? page.controller.inlineInput.permissions.accessibilityWarningText + " 请在「设置 → 设备与权限 → 系统权限」中管理。" : "" }
             }
         }
         Rectangle {
@@ -458,20 +446,6 @@ UiScrollView {
                     FigmaAction { objectName: "openAssociationCenterButton"; text: "数据关联中心"; quiet: true; onClicked: page.controller.performAssociationAction("center.open", "") }
                 }
             }
-        }
-    }
-    FigmaDialog {
-        id: hotwordDialog
-        objectName: "hotwordDialog"
-        parent: Overlay.overlay; popupType: Popup.Item
-        x: Math.max(16, parent.width - width - 24); y: 104
-        width: Math.min(600, parent.width - 48); height: Math.min(hotwordLibrary.implicitHeight, parent.height - 128)
-        padding: 0; topInset: 0; bottomInset: 0; modal: true; header: null; footer: null
-        onClosed: { page.hotwordsExpanded = false; hotwordLibrary.cancelDrag() }
-        background: Rectangle { color: theme.surface; radius: 12; border.color: theme.line }
-        contentItem: UiScrollView {
-            clip: true; contentWidth: availableWidth
-            HotwordSettings { id: hotwordLibrary; objectName: "personalHotwordSettings"; width: parent.width; height: implicitHeight; service: page.controller.hotwords; onCloseRequested: hotwordDialog.close() }
         }
     }
     FigmaDialog {

@@ -18,18 +18,20 @@ _LEGACY_SHORTCUTS = {
 }
 _HOTWORD_PATH_KEY = "MythlinkRimeHotwordPath"
 _POLISH_ENABLED_KEY = "MythlinkRimeKeyboardPolishEnabled"
+_POLISH_SCREEN_CONTEXT_ENABLED_KEY = "MythlinkRimeKeyboardPolishScreenContextEnabled"
 _OPTIONS = {
     "layout": ("MythlinkRimeCandidateLayout", "vertical", ("vertical", "horizontal")),
     "fontSize": ("MythlinkRimeCandidateFontSize", 15, (13, 15, 18)),
     "asciiPunctuation": ("MythlinkRimeASCIIPunctuation", False, (False, True)),
     "polishEnabled": (_POLISH_ENABLED_KEY, False, (False, True)),
+    "polishScreenContextEnabled": (_POLISH_SCREEN_CONTEXT_ENABLED_KEY, False, (False, True)),
     "wubiShowCodes": ("MythlinkRimeWubiShowCodes", False, (False, True)),
     "pageMinusPlus": ("MythlinkRimePageMinusPlus", True, (False, True)),
     "pageBrackets": ("MythlinkRimePageBrackets", False, (False, True)),
     "selectSecondThird": ("MythlinkRimeSelectSecondThird", False, (False, True)),
     "selectFourthFifth": ("MythlinkRimeSelectFourthFifth", False, (False, True)),
     "englishShortcut": (
-        "MythlinkRimeEnglishShortcut", "controlShiftSpace", ("controlShiftSpace", "shift", "disabled"),
+        "MythlinkRimeEnglishShortcut", "shift", ("shift", "controlShiftSpace", "disabled"),
     ),
 }
 
@@ -70,6 +72,9 @@ class KeyboardInputSettings(QObject):
     def polish_enabled(self) -> bool:
         return sys.platform == "darwin" and self._get(_POLISH_ENABLED_KEY) is True
 
+    def polish_screen_context_enabled(self) -> bool:
+        return sys.platform == "darwin" and self._get(_POLISH_SCREEN_CONTEXT_ENABLED_KEY) is True
+
     @Slot()
     def refresh(self):
         if sys.platform != "darwin":
@@ -85,8 +90,10 @@ class KeyboardInputSettings(QObject):
             if name in _LEGACY_SHORTCUTS:
                 legacy_key, legacy_value = _LEGACY_SHORTCUTS[name]
                 default = self._get(legacy_key) == legacy_value
-            elif name == "englishShortcut" and self._get(_LEGACY_TOGGLE_KEY) is False:
-                default = "disabled"
+            elif name == "englishShortcut":
+                legacy = self._get(_LEGACY_TOGGLE_KEY)
+                if isinstance(legacy, bool):
+                    default = "controlShiftSpace" if legacy else "disabled"
             values[name] = default
         self._values = values
         self.changed.emit()

@@ -410,7 +410,9 @@ class AgentController(QObject, EditorGestureActions):
         text_busy = bool(getattr(self.owner,'_pending_text_requests',{}))
         experiment_open = bool(self._workflow_trial_dialog and self._workflow_trial_dialog.isVisible()
                                and self._workflow_trial_dialog.case)
-        self._workflow_service.send(dict(type='configure',settings=asdict(self.owner._llm_settings()),
+        get_settings = getattr(self.owner, '_feature_llm_settings', None)
+        settings = get_settings('agent') if get_settings else self.owner._llm_settings()
+        self._workflow_service.send(dict(type='configure',settings=asdict(settings),
             automatic=self._workflow_auto,busy=self.busy or text_busy or experiment_open))
         self._last_workflow_busy = self.busy
         if self._records_server:

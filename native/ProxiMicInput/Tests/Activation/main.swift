@@ -114,8 +114,9 @@ final class LocalClient: NSObject, IMKTextInput {
     func windowLevel() -> Int32 { 0 }
     func supportsProperty(_ property: TSMDocumentPropertyTag) -> Bool { !hideDocumentRanges }
     func uniqueClientIdentifierString() -> String! { UUID().uuidString }
+    var omitsCaretActualRange = false
     func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer!) -> NSRect {
-        if testCaret != .zero { actualRange?.pointee = range }
+        if testCaret != .zero, !omitsCaretActualRange { actualRange?.pointee = range }
         return testCaret
     }
 }
@@ -169,8 +170,9 @@ IMEService.shared.activationForegroundPID = { ProcessInfo.processInfo.processIde
 func runRimeSmoke(sharedData: URL, userData: URL) {
     let app = NSApplication.shared
     let vocabulary = userData.appendingPathComponent("hotwords.json")
+    var vocabularySource = vocabulary
     guard let runtime = RimeRuntime(sharedDataDirectory: sharedData, userDataDirectory: userData,
-                                    vocabulary: vocabulary) else {
+                                    vocabulary: { vocabularySource }) else {
         check(false, "could not initialize the isolated Rime runtime")
         return
     }
@@ -215,6 +217,25 @@ func runRimeSmoke(sharedData: URL, userData: URL) {
     func candidateRows(_ panel: NSPanel?) -> NSStackView? {
         panel?.contentView?.subviews.compactMap { $0 as? NSStackView }.first
     }
+    func languageHUD() -> NSPanel? {
+        app.windows.first { $0.identifier?.rawValue == "mythlink-rime-language-hud" && $0.isVisible } as? NSPanel
+    }
+    func expectLanguageHUD(_ title: String) {
+        guard client.testCaret != .zero else { return }
+        guard let hud = languageHUD() else { check(false, "language HUD did not show \(title)"); return }
+        let labels = hud.contentView?.subviews.compactMap { ($0 as? NSTextField)?.stringValue }
+        check(labels == [title], "language HUD did not display only \(title)")
+        check(hud.ignoresMouseEvents && !hud.canBecomeKey && !hud.isKeyWindow, "language HUD could take editor focus")
+        check(hud.frame.minX >= client.testCaret.maxX && hud.frame.maxY <= client.testCaret.minY,
+              "language HUD did not sit below and to the right of the caret")
+    }
+    func waitForLanguageHUDToHide() {
+        let deadline = Date(timeIntervalSinceNow: 1.2)
+        while languageHUD() != nil && Date() < deadline {
+            _ = RunLoop.current.run(mode: .default, before: min(deadline, Date(timeIntervalSinceNow: 0.04)))
+        }
+        check(languageHUD() == nil, "language HUD did not dismiss")
+    }
     let savedLayout = RimeKeyboardPreferences.layout
     let savedFontSize = RimeKeyboardPreferences.fontSize
     let pageMinusPlusKey = "MythlinkRimePageMinusPlus", pageBracketsKey = "MythlinkRimePageBrackets"
@@ -225,6 +246,7 @@ func runRimeSmoke(sharedData: URL, userData: URL) {
                         pageMinusPlusKey, pageBracketsKey, secondThirdKey, fourthFifthKey, asciiPunctuationKey]
     let priorShortcuts = shortcutKeys.map { UserDefaults.standard.object(forKey: $0) }
     shortcutKeys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
+    check(RimeKeyboardPreferences.englishShortcut == .shift, "a fresh English shortcut should be Shift")
     defer {
         RimeKeyboardPreferences.layout = savedLayout
         RimeKeyboardPreferences.fontSize = savedFontSize
@@ -272,21 +294,33 @@ func runRimeSmoke(sharedData: URL, userData: URL) {
     check(client.text == "前你好你你好后" && !isValidRange(client.marked), "double pinyin commit failed: \(client.text)")
 
     let toggle: NSEvent.ModifierFlags = [.control, .shift]
+    if let frame = NSScreen.main?.visibleFrame {
+        client.testCaret = NSRect(x: frame.midX, y: frame.midY, width: 1, height: 18)
+    }
     UserDefaults.standard.set(false, forKey: "MythlinkRimeEnglishToggleEnabled")
-    check(!key(" ", 49, modifiers: toggle) && RimeKeyboardMode.current == .doublePinyin,
+    check(RimeKeyboardPreferences.englishShortcut == .disabled && !key(" ", 49, modifiers: toggle)
+          && RimeKeyboardMode.current == .doublePinyin && languageHUD() == nil,
           "disabled legacy English shortcut changed the input mode")
+    RimeKeyboardPreferences.englishShortcut = .controlShiftSpace
+    check(RimeKeyboardPreferences.englishShortcut == .controlShiftSpace, "legacy setting overrode an explicit shortcut")
+    UserDefaults.standard.removeObject(forKey: "MythlinkRimeEnglishShortcut")
     UserDefaults.standard.set(true, forKey: "MythlinkRimeEnglishToggleEnabled")
     check(key(" ", 49, modifiers: toggle), "Chinese-to-English shortcut was not consumed")
+    expectLanguageHUD("英文")
     let writes = client.writes
     check(!key("a", 0) && client.writes == writes, "English mode intercepted normal typing")
+    check(languageHUD() == nil, "language HUD remained visible after typing")
     check(key(" ", 49, modifiers: toggle), "English-to-Chinese shortcut was not consumed")
+    expectLanguageHUD("中文")
+    waitForLanguageHUDToHide()
+    UserDefaults.standard.removeObject(forKey: "MythlinkRimeEnglishToggleEnabled")
     modifier(kVK_Shift, [], 0)
-    RimeKeyboardPreferences.englishShortcut = .shift
     check(controller.recognizedEvents(client) & Int(NSEvent.EventTypeMask.flagsChanged.rawValue) != 0,
           "Rime did not request modifier events from IMK")
     modifier(kVK_Shift, .maskShift, 1_000_000_000)
     modifier(kVK_Shift, [], 1_100_000_000)
     check(RimeKeyboardMode.current == .english, "a plain Shift tap did not switch to English")
+    expectLanguageHUD("英文")
     modifier(kVK_Shift, .maskShift, 2_000_000_000)
     check(!key("A", kVK_ANSI_A, modifiers: .shift), "Rime intercepted uppercase English typing")
     modifier(kVK_Shift, [], 2_100_000_000)
@@ -303,10 +337,40 @@ func runRimeSmoke(sharedData: URL, userData: URL) {
     modifier(kVK_RightShift, .maskShift, 6_000_000_000)
     modifier(kVK_RightShift, [], 6_100_000_000)
     check(RimeKeyboardMode.current == .doublePinyin, "right Shift did not restore the last Chinese schema")
+    expectLanguageHUD("中文")
     RimeKeyboardPreferences.englishShortcut = .disabled
     modifier(kVK_Shift, .maskShift, 7_000_000_000)
     modifier(kVK_Shift, [], 7_100_000_000)
     check(RimeKeyboardMode.current == .doublePinyin, "disabled Shift tap switched the input mode")
+    if client.testCaret != .zero {
+        let validCaret = client.testCaret
+        selectMode(1)
+        check(languageHUD() == nil, "changing Chinese schemes displayed a language HUD")
+        selectMode(3)
+        expectLanguageHUD("英文")
+        let click = NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        check(!controller.handle(click, client: client) && languageHUD() == nil,
+              "language HUD stayed visible or intercepted a mouse click")
+        client.testCaret = .zero
+        selectMode(2)
+        check(languageHUD() == nil, "language HUD appeared with no usable caret")
+        client.testCaret = validCaret
+        selectMode(3)
+        expectLanguageHUD("英文")
+        let service = IMEService.shared
+        let previousForeground = service.activationForegroundPID
+        service.activationForegroundPID = { 0 }
+        drainActivation()
+        service.activationForegroundPID = previousForeground
+        check(languageHUD() == nil, "language HUD stayed visible after foreground focus moved")
+        selectMode(2)
+        expectLanguageHUD("中文")
+        controller.hidePalettes()
+        check(languageHUD() == nil, "language HUD ignored the native palette dismissal")
+        client.testCaret = .zero
+        print("PASS AppKit language HUD text, caret placement, timeout, continued input and focus loss")
+    }
     selectMode(0)
     type(nihao)
     check(key("\u{1b}", 53), "Rime did not consume Escape while composing")
@@ -467,7 +531,7 @@ func runRimeSmoke(sharedData: URL, userData: URL) {
     print("PASS Rime pinyin, Wubi, double pinyin, configurable shortcuts and keyboard/dictation handoff")
     runWubiCandidateCodeSmoke(runtime: runtime)
     runKeyboardPolishSmoke(runtime: runtime)
-    runRimeVocabularySmoke(runtime: runtime, vocabulary: vocabulary)
+    runRimeVocabularySmoke(runtime: runtime, vocabulary: vocabulary) { vocabularySource = $0 }
 }
 
 func runWubiCandidateCodeSmoke(runtime: RimeRuntime) {
@@ -527,9 +591,14 @@ func runKeyboardPolishSmoke(runtime: RimeRuntime) {
     let defaults = UserDefaults.standard
     let enabledKey = "MythlinkRimeKeyboardPolishEnabled"
     let savedEnabled = defaults.object(forKey: enabledKey)
+    let pageKey = "MythlinkRimePageMinusPlus"
+    let savedPageShortcut = defaults.object(forKey: pageKey)
+    let savedMode = RimeKeyboardMode.current
     let controller = ProxiMicInputController(), client = LocalClient()
+    let epoch = "keyboard-polish-smoke"
     var events: [[String: Any]] = []
     var mutateWhenSelected = false
+    var elapsedAdjustment: TimeInterval = 0
     service.activationForegroundPID = { 501 }
     service.inputContextForeground = { ("test.activation", 501) }
     controller.makeKeyboardSession = { RimeSession(runtime: runtime) }
@@ -541,9 +610,13 @@ func runKeyboardPolishSmoke(runtime: RimeRuntime) {
         return driver
     }
     controller.sendKeyboardPolishForTesting = { events.append($0) }
+    controller.keyboardPolishUptime = { ProcessInfo.processInfo.systemUptime + elapsedAdjustment }
     defer {
         controller.deactivateServer(client)
+        service.transport.onDisconnect?()
         defaults.set(savedEnabled, forKey: enabledKey)
+        defaults.set(savedPageShortcut, forKey: pageKey)
+        RimeKeyboardMode.current = savedMode
         service.activationForegroundPID = savedActivationPID
         service.inputContextForeground = savedFront
     }
@@ -578,14 +651,34 @@ func runKeyboardPolishSmoke(runtime: RimeRuntime) {
     func request() -> [String: Any]? {
         events.last { $0["type"] as? String == "keyboard_polish_request" }
     }
+    func host(_ type: String, _ request: [String: Any]?, epoch messageEpoch: String? = nil,
+              clientID: String? = nil, requestID: String? = nil, screenContextEnabled: Bool? = nil,
+              suggestions: [String]? = nil) {
+        var message: [String: Any] = ["type": type, "epoch": messageEpoch ?? epoch,
+            "client_id": clientID ?? currentClientID(controller),
+            "request_id": requestID ?? request?["request_id"] as? String ?? "stale"]
+        if let suggestions { message["suggestions"] = suggestions }
+        if let screenContextEnabled { message["screen_context_enabled"] = screenContextEnabled }
+        service.transport.onMessage?(message)
+    }
     func reply(_ request: [String: Any]?, suggestions: [String] = ["您好。", "你好，很高兴见到你。"]) {
-        controller.receive(["type": "keyboard_polish_result", "client_id": currentClientID(controller),
-            "request_id": request?["request_id"] as? String ?? "stale", "suggestions": suggestions])
+        host("keyboard_polish_result", request, suggestions: suggestions)
+    }
+    func cancelled(_ request: [String: Any]?) -> Bool {
+        guard let id = request?["request_id"] as? String, let cancel = events.last else { return false }
+        return cancel["type"] as? String == "keyboard_polish_cancel" && cancel["request_id"] as? String == id
+            && cancel["client_id"] as? String == request?["client_id"] as? String
     }
     func panel() -> NSPanel? {
         NSApplication.shared.windows.first { $0 is NSPanel && $0.isVisible } as? NSPanel
     }
+    func analysisPanel() -> NSPanel? {
+        guard let panel = panel(), panel.ignoresMouseEvents, !panel.canBecomeKey,
+              panel.contentView?.subviews.compactMap({ ($0 as? NSTextField)?.stringValue }) == ["分析中…"] else { return nil }
+        return panel
+    }
 
+    service.transport.onMessage?(["type": "welcome", "epoch": epoch, "protocol": 1])
     controller.activateServer(client)
     runLoop(for: 0.5, until: { controller.permitsContextKey })
     check(controller.permitsContextKey, "keyboard polish fixture did not activate")
@@ -602,28 +695,122 @@ func runKeyboardPolishSmoke(runtime: RimeRuntime) {
     waitForIdle()
     let first = request()
     check(first?["text"] as? String == "你好你好" && first?["context_before"] as? String == "前文"
-          && first?["context_after"] as? String == "后文", "keyboard request included the wrong phrase or context")
+          && first?["context_after"] as? String == "后文" && first?["supports_polish_status"] as? Bool == true
+          && first?["supports_polish_screen_context"] as? Bool == true,
+          "keyboard request included the wrong phrase, context, or status capability")
     let beforeReply = client.writes
     client.selection = NSRange(location: 0, length: 0)
     reply(first)
     check(client.writes == beforeReply && panel() == nil, "a shifted caret accepted or showed a stale keyboard preview")
 
+    RimeKeyboardMode.current = .wubi
+    defaults.set(false, forKey: pageKey)
+    seed()
+    for _ in 0..<2 {
+        for (letter, code) in [("k", kVK_ANSI_K), ("h", kVK_ANSI_H), ("l", kVK_ANSI_L), ("g", kVK_ANSI_G)] {
+            check(key(letter, code), "Wubi polish fixture did not accept \(letter)")
+        }
+    }
+    check(key("=", kVK_ANSI_Equal) && client.text.hasPrefix("前文中国中国") && isValidRange(client.marked),
+          "Wubi fixture did not commit a prefix while starting the punctuation composition")
+    waitForIdle()
+    check(request()?["request_id"] as? String == first?["request_id"] as? String,
+          "polish sent a request while the Wubi field had marked text")
+    check(key("1", kVK_ANSI_1), "Wubi punctuation did not commit")
+    waitForIdle()
+    let wubi = request()
+    check((wubi?["text"] as? String)?.hasPrefix("中国中国") == true,
+          "the committed Wubi prefix was lost before the punctuation candidate finished")
+    let beforeEsc = client.writes
+    check(key("\u{1b}", kVK_Escape) && cancelled(wubi), "Escape did not cancel the pending request before host ACK")
+    reply(wubi)
+    check(client.writes == beforeEsc && panel() == nil && !key("\u{1b}", kVK_Escape),
+          "Escape changed text, allowed a late result, or intercepted an unrelated Escape")
+    RimeKeyboardMode.current = .pinyin
+
     if let frame = NSScreen.main?.visibleFrame {
         client.testCaret = NSRect(x: frame.midX, y: frame.midY, width: 1, height: 18)
+        client.omitsCaretActualRange = true
         seed()
         typePhrase()
         waitForIdle()
         let live = request()
         let before = client.writes
+        host("keyboard_polish_started", live, epoch: "old-epoch")
+        host("keyboard_polish_started", live, clientID: "wrong-client")
+        host("keyboard_polish_started", live, requestID: "wrong-request")
+        check(panel() == nil, "keyboard analysis started for a mismatched epoch, client, or request")
+        host("keyboard_polish_started", live, screenContextEnabled: true)
+        let status = analysisPanel()
+        check(status.map { abs($0.frame.minX - client.testCaret.minX) < 1 && $0.frame.maxY <= client.testCaret.minY } == true,
+              "pending keyboard analysis did not show a passive status at the caret")
+        elapsedAdjustment = 25
         reply(live)
+        host("keyboard_polish_started", live)
         let rows = panel()?.contentView?.subviews.first as? NSStackView
         let labels = rows?.arrangedSubviews.compactMap { ($0 as? NSButton)?.title }
-        check(labels == ["⌥1  您好。", "⌥2  你好，很高兴见到你。"], "keyboard polish options or shortcuts were missing")
+        check(labels == ["⌥1  您好。", "⌥2  你好，很高兴见到你。"] && panel() === status,
+              "a valid delayed screen-context result did not replace analysis in the same window")
+        host("keyboard_polish_dismiss", live, requestID: "wrong-request")
+        check(panel() === status && panel()?.ignoresMouseEvents == false, "a stale dismiss closed current candidates")
         check(client.writes == before, "showing a keyboard suggestion rewrote the document")
         check(key("2", kVK_ANSI_2, modifiers: .option), "keyboard polish shortcut did not select a visible option")
         check(client.text == "前文你好，很高兴见到你。后文" && client.lastReplacement?.1 == NSRange(location: 2, length: 4),
               "selecting a keyboard option replaced more than the owned phrase")
-        check(panel() == nil, "selected keyboard suggestion remained visible")
+        check(panel() == nil && cancelled(live), "selecting a suggestion did not retire the displayed offer")
+        elapsedAdjustment = 0
+        client.omitsCaretActualRange = false
+
+        seed()
+        typePhrase()
+        waitForIdle()
+        let timed = request()
+        let beforeExpiry = client.writes
+        host("keyboard_polish_started", timed, epoch: "old-epoch", screenContextEnabled: true)
+        host("keyboard_polish_started", timed)
+        host("keyboard_polish_started", timed, screenContextEnabled: true)
+        check(analysisPanel() != nil, "timeout fixture did not start analysis")
+        elapsedAdjustment = 20
+        runLoop(for: 0.4, until: { panel() == nil })
+        reply(timed)
+        check(panel() == nil && client.writes == beforeExpiry && cancelled(timed),
+              "text-only analysis expired late or allowed a duplicate acknowledgement to extend its deadline")
+        elapsedAdjustment = 0
+
+        seed()
+        typePhrase()
+        waitForIdle()
+        let racing = request()
+        let beforeDismiss = client.writes
+        host("keyboard_polish_started", racing)
+        reply(racing)
+        check(panel() != nil, "gesture-dismiss race fixture did not show candidates")
+        host("keyboard_polish_dismiss", racing)
+        host("keyboard_polish_started", racing)
+        reply(racing)
+        check(panel() == nil && client.writes == beforeDismiss, "matching host dismiss did not clear displayed candidates and late events")
+
+        seed()
+        typePhrase()
+        waitForIdle()
+        let waiting = request()
+        host("keyboard_polish_started", waiting, screenContextEnabled: true)
+        elapsedAdjustment = 22
+        let beforeWaitingEscape = client.writes
+        check(analysisPanel() != nil && key("\u{1b}", kVK_Escape) && cancelled(waiting),
+              "Escape did not dismiss visible analysis and notify the host")
+        check(panel() == nil && client.writes == beforeWaitingEscape, "Escape left analysis visible or wrote to the editor")
+        elapsedAdjustment = 0
+
+        seed()
+        typePhrase()
+        waitForIdle()
+        let empty = request()
+        host("keyboard_polish_started", empty)
+        let beforeEmpty = client.writes
+        check(analysisPanel() != nil, "empty-result fixture did not show analysis")
+        reply(empty, suggestions: [])
+        check(panel() == nil && client.writes == beforeEmpty && cancelled(empty), "empty result left the analysis status displayed")
 
         seed()
         typePhrase()
@@ -636,16 +823,33 @@ func runKeyboardPolishSmoke(runtime: RimeRuntime) {
               && client.selection == NSRange(location: 6, length: 0),
               "a mismatched selection wrote a suggestion or left the original text selected")
         mutateWhenSelected = false
-        print("PASS AppKit keyboard polish options, explicit selection and caret restoration")
+        print("PASS AppKit keyboard polish analysis, matched status and dismiss, options and caret restoration")
     }
 
     seed()
     typePhrase()
     waitForIdle()
+    let ocr = request()
+    host("keyboard_polish_started", ocr, screenContextEnabled: true)
+    let originalWrites = client.writes
+    elapsedAdjustment = 21
+    runLoop(for: 0.35)
+    check(!cancelled(ocr), "screen-context analysis expired on the text-only deadline")
+    elapsedAdjustment = 32
+    runLoop(for: 0.4, until: { cancelled(ocr) })
+    reply(ocr)
+    check(cancelled(ocr) && panel() == nil && client.writes == originalWrites,
+          "screen-context analysis survived its extended deadline or applied a late result")
+    elapsedAdjustment = 0
+
+    seed()
+    typePhrase()
+    waitForIdle()
     let pending = request()
+    host("keyboard_polish_started", pending)
+    let status = analysisPanel()
     _ = key("n", kVK_ANSI_N)
-    check(events.last?["type"] as? String == "keyboard_polish_cancel"
-          && events.last?["request_id"] as? String == pending?["request_id"] as? String,
+    check(status?.isVisible != true && cancelled(pending),
           "continued typing did not cancel the pending keyboard request")
     let duringPreedit = client.writes
     reply(pending)
@@ -658,21 +862,19 @@ func runKeyboardPolishSmoke(runtime: RimeRuntime) {
     let beforeToggleReply = client.writes
     reply(request())
     check(client.writes == beforeToggleReply && panel() == nil, "turning off keyboard polish let a pending result through")
-    print("PASS idle keyboard polish context, stale results, continued typing and opt-out")
+    print("PASS idle keyboard polish context, Wubi commits, screen-context deadline, continued typing and opt-out")
 }
 
-func runRimeVocabularySmoke(runtime: RimeRuntime, vocabulary: URL) {
+func runRimeVocabularySmoke(runtime: RimeRuntime, vocabulary: URL, changeSource: (URL) -> Void) {
     let word = "青瓜青瓜"
     let personalAlias = "JiuJiuLi"
     let codesKey = "MythlinkRimeWubiShowCodes"
     let priorCodes = UserDefaults.standard.object(forKey: codesKey)
     UserDefaults.standard.set(true, forKey: codesKey)
     defer { UserDefaults.standard.set(priorCodes, forKey: codesKey) }
-    func saveWord(enabled: Bool) {
-        let payload = Data("""
-            {"version":2,"entries":[{"word":"\(word)","enabled":true},{"word":"\(personalAlias)","enabled":\(enabled)}]}
-            """.utf8)
-        try! payload.write(to: vocabulary, options: .atomic)
+    func saveWords(to file: URL, version: Int = 2, entries: [[String: Any]]) {
+        let payload = try! JSONSerialization.data(withJSONObject: ["version": version, "entries": entries, "blocked": []])
+        try! payload.write(to: file, options: .atomic)
     }
 
     guard let session = RimeSession(runtime: runtime) else {
@@ -684,7 +886,11 @@ func runRimeVocabularySmoke(runtime: RimeRuntime, vocabulary: URL) {
         for key in code.utf8 { composition = session.processKey(Int32(key)).composition }
         return composition
     }
-    saveWord(enabled: true)
+    let originalWords: [[String: Any]] = [
+        ["word": word, "enabled": true, "manual": true],
+        ["word": personalAlias, "enabled": true, "manual": false],
+    ]
+    saveWords(to: vocabulary, entries: originalWords)
     for (schema, code) in [(RimeSchema.pinyin, "qingguaqinggua"), (.wubi, "grgr"), (.doublePinyin, "qkgxqkgx")] {
         check(session.selectSchema(schema), "could not select \(schema) for shared-vocabulary test")
         let candidates = typeCode(code)
@@ -697,10 +903,31 @@ func runRimeVocabularySmoke(runtime: RimeRuntime, vocabulary: URL) {
     check(session.selectSchema(.pinyin), "could not restore pinyin")
     check(typeCode("jiujiuli")?.candidates.first == personalAlias, "the enabled literal alias did not surface")
     check(session.processKey(32).commit == personalAlias, "Space did not commit the shared alias")
-    saveWord(enabled: false)
-    let disabled = typeCode("jiujiuli")?.candidates ?? []
-    check(!disabled.contains(personalAlias), "disabled hotword stayed in the keyboard vocabulary: \(disabled)")
-    print("PASS shared words across all Chinese schemas and live removal from candidates")
+    check(typeCode("jiujiuli")?.candidates.first == personalAlias, "could not reopen the shared alias candidates")
+    saveWords(to: vocabulary, entries: [["word": personalAlias, "enabled": false]])
+    let staleSelection = session.processKey(49)
+    check(staleSelection.handled && staleSelection.commit == nil
+          && staleSelection.composition?.candidates.contains(personalAlias) != true,
+          "selecting a disabled hotword committed text or left it on screen")
+
+    session.clear()
+    saveWords(to: vocabulary, entries: originalWords)
+    check(typeCode("jiujiuli")?.candidates.first == personalAlias, "re-enabling a hotword did not refresh candidates")
+
+    let alternate = vocabulary.deletingLastPathComponent().appendingPathComponent("configured-hotwords.json")
+    let alternateAlias = "RingTopic"
+    saveWords(to: alternate, version: 1, entries: [["word": alternateAlias, "enabled": true]])
+    changeSource(alternate)
+    let staleSourceSelection = session.selectCandidate(0)
+    check(staleSourceSelection.commit == nil && staleSourceSelection.composition?.candidates.contains(personalAlias) != true,
+          "changing the configured library allowed a candidate from the previous library")
+    session.clear()
+    check(typeCode("ringtopic")?.candidates.first == alternateAlias, "Rime did not adopt the configured library in the same session")
+    check(session.processKey(32).commit == alternateAlias, "new library candidate did not commit")
+    try! FileManager.default.removeItem(at: alternate)
+    check(typeCode("ringtopic")?.candidates.contains(alternateAlias) != true,
+          "deleting the configured library left its candidates active")
+    print("PASS shared words across Chinese schemas, live opt-out and configured library changes")
 }
 #endif
 

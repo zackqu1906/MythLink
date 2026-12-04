@@ -117,8 +117,15 @@ def test_settings_open_advanced_in_place_with_sidebar_navigation(inline_ui, tmp_
     assert root.findChild(QObject, "advancedSettingsPage").property("visible")
     assert dialog.property("opened") and dialog.property("opacity") == 1
     assert showing.count() == hiding.count() == 0
+    assert root.findChild(QObject, "modelCatalog").property("visible")
+    assert not root.findChild(QObject, "settingsPage4").property("visible")
+    assert not root.findChild(QObject, "settingsPage5").property("visible")
+    QMetaObject.invokeMethod(root.findChild(QObject, "modelToolsButton"), "click")
+    QTest.qWait(35)
     assert root.findChild(QObject, "settingsPage4").property("visible")
     assert root.findChild(QObject, "settingsPage5").property("visible")
+    assert not root.findChild(QObject, "modelCatalog").property("visible")
+    assert showing.count() == hiding.count() == 0
     general = visual_child(root.contentItem(), "preferencesNav1")
     assert general.property("visible") and general.property("text") == "通用"
     QTest.mouseClick(root, Qt.LeftButton, Qt.NoModifier,

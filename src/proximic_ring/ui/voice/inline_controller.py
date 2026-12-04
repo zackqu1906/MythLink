@@ -397,7 +397,7 @@ class InlineInputController(QObject):
         self._set_input_method_version(installed)
         if installed["current"]:
             return f"当前文本框未确认{mode}。请重新点入文本框后重试；仍然失败时，请保存工作并重开这个应用。"
-        return "请在 MythLink 设置的「系统与权限」中修复输入法，或重新运行安装包并勾选「添加 MythLink 输入法」。"
+        return "请在 MythLink 的「设置 → 设备与权限 → 系统权限」中修复输入法，或重新运行安装包并勾选「添加 MythLink 输入法」。"
 
     @Slot()
     def openAccessibilitySettings(self):
@@ -524,25 +524,29 @@ class InlineInputController(QObject):
                 or not client_id or (epoch, client_id) != (self._epoch, self._client_id) or epoch != self._bridge.epoch
                 or self._begin_origin is not None or self._awaiting_settlement()
                 or self._view.get("has_composition") or self.stroke_mode):
-            return False
+            return None
         if not self.keyboardPreferences.polish_enabled():
-            return False
+            return None
         foreground = self._foreground_identity()
         if foreground is None or foreground[0] != self._view.get("application"):
-            return False
+            return None
         from ...voice.ime.system_input_source import BUNDLE_ID, SystemInputSources
 
         try:
             if self._keyboard_polish_sources is None:
                 self._keyboard_polish_sources = SystemInputSources()
-            return self._keyboard_polish_sources.current() in {BUNDLE_ID, BUNDLE_ID + ".dictation"}
+            if self._keyboard_polish_sources.current() in {BUNDLE_ID, BUNDLE_ID + ".dictation"}:
+                return foreground
         except Exception:
-            return False
+            pass
+        return None
 
-    def send_keyboard_polish_result(self, epoch, client_id, request_id, suggestions):
-        if self.keyboard_polish_target(epoch, client_id):
-            self._bridge.send(dict(type="keyboard_polish_result", epoch=epoch, client_id=client_id,
-                                   request_id=request_id, suggestions=suggestions))
+    def send_keyboard_polish(self, kind, epoch, client_id, request_id, **fields):
+        # Dismiss can still retire a native offer after the preference or
+        # foreground target changes. The bridge pins the original epoch.
+        if self._closed or not self._bridge or epoch != self._epoch:
+            return False
+        return self._bridge.send(dict(type=kind, epoch=epoch, client_id=client_id, request_id=request_id, **fields))
 
     def history_application(self):
         """Resolve a display owner without changing the IME's target identity."""

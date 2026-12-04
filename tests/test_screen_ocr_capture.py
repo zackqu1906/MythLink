@@ -1,4 +1,5 @@
 """A transparent native screenshot is capture failure, not empty OCR."""
+from contextlib import nullcontext
 import sys
 from types import SimpleNamespace
 
@@ -66,3 +67,39 @@ def test_capture_failure_survives_preparation_and_history(tmp_path, vision_calls
     sections = {row["key"]: row for row in store.load_details(identity)["sections"]}
     assert sections["screenshot"]["errorText"] == raw["reason"]
     assert "全透明" in sections["context_preparation"]["items"][0]["text"]
+
+
+@pytest.mark.parametrize("window_changed", [False, True])
+def test_keyboard_capture_uses_same_front_window_and_omits_screenshot(window_changed, monkeypatch):
+    from proximic_ring.platforms.macos import screen_capture as compatibility
+    from proximic_ring.text_processing import screen_context
+
+    pid, bundle, window_id = 701, "test.editor", 77
+    front = SimpleNamespace(processIdentifier=lambda: pid, bundleIdentifier=lambda: bundle, localizedName=lambda: "Editor")
+    workspace = SimpleNamespace(frontmostApplication=lambda: front)
+    quartz = SimpleNamespace(CGPreflightScreenCaptureAccess=lambda: True, kCGWindowNumber="id",
+        kCGWindowSharingState="sharing", CGImageGetWidth=lambda image: 800, CGImageGetHeight=lambda image: 600)
+    monkeypatch.setattr(screen_context.sys, "platform", "darwin")
+    monkeypatch.setitem(sys.modules, "Quartz", quartz)
+    monkeypatch.setitem(sys.modules, "AppKit", SimpleNamespace(NSWorkspace=SimpleNamespace(sharedWorkspace=lambda: workspace)))
+    monkeypatch.setitem(sys.modules, "objc", SimpleNamespace(autorelease_pool=nullcontext))
+    monkeypatch.setitem(sys.modules, "ScreenCaptureKit", SimpleNamespace())
+    windows = iter([{"id": window_id}, {"id": 78 if window_changed else window_id}])
+    monkeypatch.setattr(screen_context, "_front_window", lambda cg, current_pid: next(windows))
+    window = SimpleNamespace(windowID=lambda: window_id, owningApplication=lambda: SimpleNamespace(processID=lambda: pid))
+    monkeypatch.setattr(screen_context, "_await", lambda start: SimpleNamespace(windows=lambda: [window]))
+    monkeypatch.setattr(compatibility, "screenshot_manager", lambda kit: None)
+    captured = []
+    monkeypatch.setattr(compatibility, "legacy_window_image", lambda cg, number: captured.append(number) or object())
+    recognized = []
+    monkeypatch.setattr(screen_context, "recognize_image", lambda image, process: recognized.append(process) or
+        screen_context.ScreenContext({"status": "ok"}, evidence={"ocr_lines": ["合成测试文字"]}))
+    monkeypatch.setattr(screen_context, "_encode_png", lambda image: pytest.fail("encoding a keyboard screenshot"))
+
+    result = screen_context.capture_context(SimpleNamespace(process_id=pid, process_name=bundle), include_screenshot=False)
+    assert captured == [window_id]
+    if window_changed:
+        assert result["status"] == "unavailable" and not recognized
+    else:
+        assert result["status"] == "ok" and recognized == [bundle]
+        assert result["window_id"] == window_id and "screenshot_png" not in result.evidence

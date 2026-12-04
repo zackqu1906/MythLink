@@ -15,6 +15,7 @@ from ...asr.factory import asr_backend_kind, create_asr_backend, create_streamin
 from ...audio.pcm import decode_pcm16le
 from ...audio.ring import RECORDING_SYNC_MESSAGE
 from ...text_processing.voice_note_format import resolve_voice_note_due_at
+from ...voice.hotwords import ASR_HOTWORD_BACKENDS
 
 
 _TRANSCRIPTION_RETRY_DELAYS = (1.0, 3.0)
@@ -29,12 +30,13 @@ class VoiceNotesController(QObject):
     _imported = Signal(str)
     _progressed = Signal(str, bool)
 
-    def __init__(self, root: Path, settings, format_note, parent=None, *, play_audio=None):
+    def __init__(self, root: Path, settings, format_note, parent=None, *, play_audio=None, hotwords_provider=None):
         super().__init__(parent)
         self._root = root.resolve()
         self._settings = settings
         self._format_note = format_note
         self._play_audio = play_audio
+        self._hotwords_provider = hotwords_provider
         self._lock = threading.Lock()
         self._notes = {}
         self._known = set()
@@ -388,6 +390,8 @@ class VoiceNotesController(QObject):
                     return
                 self._progressed.emit(note_id, False)
                 error = "转写失败，请检查语音识别设置后重试"
+                if not backend_name:
+                    raise ValueError("需要重新选择随记转写模型")
                 note["transcript"] = self._transcribe_with_retry(audio_path, backend_name, asr_settings)
             except Exception as exc:
                 note["error"] = error
@@ -459,11 +463,15 @@ class VoiceNotesController(QObject):
                         set_cancel_event(self._closed)
                     results = []
                     pace = name == "volcengine"
+                    set_context = getattr(backend, "set_session_context", None)
+                    use_hotwords = name in ASR_HOTWORD_BACKENDS and self._hotwords_provider is not None and callable(set_context)
                     # Keep each recognition session bounded for the real-time backends.
                     while not self._closed.is_set() and (pcm := wav.readframes(30 * 16000)):
                         part = decode_pcm16le(pcm)
                         if streaming:
                             stage = "start"
+                            if use_hotwords:
+                                set_context({"hotwords": self._hotwords_provider()})
                             backend.start()
                             if name != "funasr_nano":
                                 stage = "feed"

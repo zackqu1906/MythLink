@@ -60,9 +60,13 @@ enum RimeKeyboardPreferences {
 
     static var englishShortcut: EnglishShortcut {
         get {
-            EnglishShortcut(rawValue: UserDefaults.standard.string(forKey: englishShortcutKey) ?? "")
-                ?? (UserDefaults.standard.object(forKey: englishToggleKey) as? Bool == false
-                    ? .disabled : .controlShiftSpace)
+            if let shortcut = EnglishShortcut(rawValue: UserDefaults.standard.string(forKey: englishShortcutKey) ?? "") {
+                return shortcut
+            }
+            if let legacy = UserDefaults.standard.object(forKey: englishToggleKey) as? Bool {
+                return legacy ? .controlShiftSpace : .disabled
+            }
+            return .shift
         }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: englishShortcutKey) }
     }

@@ -46,6 +46,17 @@ class VoiceCaptureMixin:
                 "target_reference": {key: getattr(target, key) for key in target_fields if hasattr(target, key)},
                 **{key: view[key] for key in fields if key in view}}
 
+    def _screen_context_model_settings(self):
+        settings = screen_context_service(self._settings, timeout_s=self.llmTimeoutSeconds)
+        models = getattr(self, "_model_settings", None)
+        return models.text_settings("ocr", settings) if models is not None else settings
+
+    def _prepare_keyboard_polish_screen_context(self, target, *, cancelled):
+        settings = self._screen_context_model_settings()
+        worker = self._text_processing_worker
+        capture = worker.capture_context(target, include_screenshot=False, cancelled=cancelled)
+        return worker.prepare_context(capture, settings, cancelled=cancelled)
+
     def _prefetch_voice_capture(self, target, *, inline, verified):
         try:
             future = self._text_processing_worker.capture_context(target)
@@ -57,7 +68,7 @@ class VoiceCaptureMixin:
         context_enabled = self._ocr_context_enabled
         model_context = {}
         if context_enabled:
-            settings = screen_context_service(self._settings, timeout_s=self.llmTimeoutSeconds)
+            settings = self._screen_context_model_settings()
             model_context = self._text_processing_worker.prepare_context(future, settings)
         self._voice_capture = {
             "future": future,

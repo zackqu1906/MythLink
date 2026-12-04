@@ -19,6 +19,7 @@ from ...audio.microphone import MicrophoneSource
 from ...gestures.gesture_settings import GestureBindings
 from ...text_processing.llm import OpenAICompatibleTextProcessor
 from ...text_processing.model import LLMSettings, TEXT_MODE_POLISH
+from ...voice.hotwords import ASR_HOTWORD_BACKENDS
 
 
 @dataclass(frozen=True)
@@ -360,7 +361,7 @@ class VoicePracticeController(QObject):
                 if callable(setter):
                     setter(cancel)
                 context = getattr(backend, "set_session_context", None)
-                if config.backend in {"volcengine", "funasr_nano"} and callable(context):
+                if config.backend in ASR_HOTWORD_BACKENDS and callable(context):
                     context({"hotwords": list(config.hotwords)})
                 backend.start()
                 for offset in range(0, wave.size, 3200):

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mythlink"
-version = "0.7.3"
+version = "0.7.6"
 description = "An integrated smart ring platform for voice input, mouse control, gesture recognition, and contextual interactions"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -50,7 +50,7 @@ where = ["src"]
 ring_python_sdk = ["touchpad/assets/*"]
 ring_mac_sdk = ["py.typed", "assets/*", "native/*.dylib", "licenses/*", "web/*"]
 ring_windows_sdk = ["py.typed", "assets/*", "native/*.dll", "licenses/*", "web/*"]
-proximic_ring = ["assets/firmware/*.zip", "assets/firmware/*.json", "agent_workflow/agent/desktop_owner/*", "browser_bridge/*.json", "browser_bridge/extension/*", "assets/*.model", "assets/*.json", "assets/*.npy", "assets/*.gz", "assets/*.ctx", "ui/qml/*.qml", "ui/qml/*.js", "agent_workflow/operations/*.json", "agent_workflow/ui/qml/*.qml", "agent_workflow/ui/rich_text/*", "agent_workflow/ui/rich_text/vendor/*", "agent_workflow/ui/rich_text/vendor/fonts/*", "ui/assets/*.svg", "ui/assets/*.png", "ui/assets/figma/*.svg", "ui/assets/figma/*.png", "ui/assets/figma/history/*.svg", "ui/assets/fonts/*.otf", "ui/assets/fonts/*.txt", "assets/unicode-license.txt", "assets/stroke-left-dots-*.txt", "assets/stroke-glyphs-*.txt"]
+proximic_ring = ["assets/firmware/*.zip", "assets/firmware/*.json", "agent_workflow/agent/desktop_owner/*", "browser_bridge/*.json", "browser_bridge/extension/*", "assets/*.model", "assets/*.json", "assets/*.npy", "assets/*.gz", "assets/*.ctx", "ui/qml/*.qml", "ui/qml/*.js", "agent_workflow/operations/*.json", "agent_workflow/ui/qml/*.qml", "agent_workflow/ui/rich_text/*", "agent_workflow/ui/rich_text/vendor/*", "agent_workflow/ui/rich_text/vendor/fonts/*", "ui/assets/*.svg", "ui/assets/*.png", "ui/assets/figma/*.svg", "ui/assets/figma/*.png", "ui/assets/figma/history/*.svg", "ui/assets/providers/*.svg", "ui/assets/providers/*.md", "ui/assets/providers/*.txt", "ui/assets/fonts/*.otf", "ui/assets/fonts/*.txt", "assets/unicode-license.txt", "assets/stroke-left-dots-*.txt", "assets/stroke-glyphs-*.txt"]
 [tool.setuptools.exclude-package-data]
 proximic_ring = ["assets/stroke-context-wanxiang.json.gz"]
 

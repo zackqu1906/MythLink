@@ -38,8 +38,8 @@ def test_redesigned_routes_preserve_configuration(inline_ui, tmp_path, size):
     recognition = controller.recognitionEnabled
     out = Path(os.environ.get("MYTHLINK_SCREENSHOT_DIR", str(tmp_path)))
     out.mkdir(parents=True, exist_ok=True)
-    for index, name in [(0,"homePage"),(1,"mainPageScroll"),(4,"mainPageScroll"),(3,"touchpadPage"),(5,"lockPage")]:
-        click(root, f"mainNav{index}")
+    for index, name in [(0,"homePage"),(1,"mainPageScroll"),(4,"mainPageScroll"),(3,"touchpadPage"),(5,"lockPage"),(9,"personalHotwordSettings")]:
+        click(root, "hotwordNavigationEntry" if index == 9 else f"mainNav{index}")
         QTest.qWait(120)
         assert root.property("currentPage") == index
         page = root.findChild(QObject, name)
@@ -61,10 +61,10 @@ def test_redesigned_routes_preserve_configuration(inline_ui, tmp_path, size):
         controller.hotwords.add(word)
     click(root, "voiceHotwordLibraryButton")
     QTest.qWait(150)
-    dialog = root.findChild(QObject, "hotwordDialog")
-    assert dialog.property("visible")
+    assert root.property("currentPage") == root.property("hotwordPage")
+    assert root.findChild(QObject, "personalHotwordSettings").property("visible")
+    assert not root.findChild(QObject, "mainPageScroll").property("visible")
     assert root.grabWindow().save(str(out / f"hotwords-{size[0]}.png"))
-    QMetaObject.invokeMethod(dialog, "close")
     click(root, "runtimeSettingsButton")
     QTest.qWait(150)
     assert root.grabWindow().save(str(out / f"settings-{size[0]}.png"))
@@ -158,6 +158,11 @@ def test_figma_pointer_focus_and_disabled_states(inline_ui):
     QTest.qWait(100)
     control = root.findChild(QObject, "touchpadInvertSwitch")
     before = controller.touchpad.invertY
+    viewport = root.findChild(QObject, "touchpadViewport")
+    target_y = control.mapToItem(viewport, QPointF()).y() + viewport.property("contentY")
+    viewport.setProperty("contentY", max(0, min(target_y - viewport.height() / 2,
+                                              viewport.property("contentHeight") - viewport.height())))
+    QTest.qWait(20)
     position = control.mapToScene(QPointF(control.width()/2, control.height()/2)).toPoint()
     QTest.mouseMove(root, position, 20)
     assert control.property("stateAsset") == "off-hover"

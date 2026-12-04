@@ -654,8 +654,15 @@ class AppGestureController(QObject):
         source = event.event if isinstance(event, BoundGestureEvent) else event
         name = str(getattr(source, "name", ""))
         bindings = event.bindings if isinstance(event, BoundGestureEvent) else self.owner._gesture_bindings
-        input_priority = name in self.input_gestures(bindings) and not self.windows_pointer_owns_gesture(name, bindings)
         created, generation = time.monotonic(), self._generation
+        received = getattr(source, "received_at", None) or created
+        if name and name in bindings.undo and self.owner._keyboard_polish.can_cancel_for_gesture(received):
+            trace_id = getattr(source, "record_id", "") or new_trace_id()
+            self._trace(trace_id, "route", "keyboard_polish_active", gesture=name, owner="keyboard_polish")
+            return AppGestureEvent(BoundGestureEvent(source, bindings), None, generation, received,
+                                   sentence=self.sentence(), route="keyboard_polish", trace_id=trace_id,
+                                   **self.phase_state())
+        input_priority = name in self.input_gestures(bindings) and not self.windows_pointer_owns_gesture(name, bindings)
         if (name and name == self._source_gesture
                 and not self.owner._global_gesture_bindings.action_for(name)
                 and not self.foreground_has_binding(name)):

@@ -86,7 +86,7 @@ ColumnLayout {
             Label {
                 objectName: "helpCenterPermissionsHint"
                 Layout.fillWidth: true
-                text: "输入法安装与系统授权统一在“设置 → 系统与权限”中管理。"
+                text: "在“设置 → 设备与权限 → 系统权限”管理输入法安装与系统授权。"
                 color: theme.muted; font.pixelSize: 14
                 lineHeightMode: Text.FixedHeight; lineHeight: pane.compact ? 20 : 22
                 wrapMode: Text.Wrap

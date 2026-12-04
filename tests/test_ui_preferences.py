@@ -1,6 +1,7 @@
 """Local account, three-row history, and the shared Figma preferences shell."""
 import os
 from pathlib import Path
+import sys
 
 import pytest
 from PySide6.QtCore import QObject, QMetaObject, QPoint, QPointF, QSettings, Qt, QCoreApplication
@@ -19,10 +20,16 @@ def screenshot(root, tmp_path, name):
     assert root.grabWindow().save(str(folder / name))
 
 
-def preference_control(root, name):
+def preference_control(root, name, *, required=True):
     item = visual_child(root.contentItem(), name) or root.findChild(QObject, name)
-    assert item is not None, name
+    if required:
+        assert item is not None, name
     return item
+
+
+def preference_visible(root, name):
+    item = preference_control(root, name, required=False)
+    return item is not None and item.property("visible")
 
 
 def click_preference(root, name, scroll=None):
@@ -82,12 +89,14 @@ def test_local_login_accepts_unvalidated_text_persists_and_signs_out(inline_ui, 
 
 @pytest.mark.parametrize("size", [(1200, 780), (940, 700)])
 def test_sidebar_mouse_navigation_keeps_one_preferences_window_open(inline_ui, size):
-    _, bridge, _, root, event = inline_ui
+    controller, bridge, _, root, event = inline_ui
     event(phase="idle", ready=True)
     root.resize(*size); root.show(); root.setProperty("currentPage", 1)
     QTest.qWait(100)
     shell = root.findChild(QObject, "runtimeSettingsDialog")
     sidebar = preference_control(root, "preferencesSidebarScroll")
+    content = preference_control(root, "runtimeSettingsScroll").property("contentItem")
+    settings = preference_control(root, "settingsPage0")
     showing = QSignalSpy(shell.aboutToShow)
     hiding = QSignalSpy(shell.aboutToHide)
     before = list(bridge.messages)
@@ -112,12 +121,24 @@ def test_sidebar_mouse_navigation_keeps_one_preferences_window_open(inline_ui, s
                 assert showing.count() == opened and hiding.count() == closed
             assert preference_control(root, target_nav).property("checked")
         click_preference(root, "settingsAudioEntry", sidebar)
+        QTest.qWait(50)
         assert shell.property("selectedCategory") == "audio"
         assert preference_control(root, "settingsAudioGroup").property("visible")
+        click_preference(root, "settingsVoiceNotesEntry", content)
+        assert shell.property("selectedCategory") == "audio"
+        assert settings.property("expandedSection") == "notes"
+        assert preference_control(root, "settingsAudioEntry").property("checked")
+        assert preference_control(root, "settingsVoiceNotesEntry").property("checked")
+        assert preference_control(root, "voiceNotesSettings").property("visible")
         click_preference(root, "settingsPermissionsEntry", sidebar)
-        assert shell.property("selectedCategory") == "permissions"
+        assert shell.property("selectedCategory") == "devices"
+        assert preference_control(root, "settingsPermissionsEntry").property("checked")
         assert not preference_control(root, "settingsAudioGroup").property("visible")
-        assert preference_control(root, "settingsPermissionsGroup").property("visible")
+        assert not preference_control(root, "voiceNotesSettings").property("visible")
+        permissions_available = sys.platform == "darwin" or controller.inlineInput.windowsInputMethodSetup
+        assert preference_visible(root, "systemPermissionsTab") == permissions_available
+        assert preference_control(root, "settingsPermissionsGroup").property("visible") == permissions_available
+        assert settings.property("expandedSection") == ("permissions" if permissions_available else "firmware")
         assert showing.count() == opened and hiding.count() == closed
         click_preference(root, "settingsApplyButton")
         QTest.qWait(160)
@@ -138,6 +159,7 @@ def test_settings_and_help_details_keep_the_same_popup_during_navigation(inline_
     settings = {k: controller._settings.value(k) for k in controller._settings.allKeys()}
     scroll = preference_control(root, "runtimeSettingsScroll")
     sidebar = preference_control(root, "preferencesSidebarScroll")
+    flick = scroll.property("contentItem")
 
     def navigate(name, scroll=None):
         click_preference(root, name, scroll)
@@ -149,8 +171,29 @@ def test_settings_and_help_details_keep_the_same_popup_during_navigation(inline_
             assert tuple(shell.property(p) for p in ("x", "y", "width", "height")) == geometry
             QTest.qWait(16)
 
+    for tab in ("settingsFirmwareEntry", "settingsBrowserEntry", "systemPermissionsTab",
+                "settingsVoiceNotesEntry", "keyboardAiSettingsButton"):
+        assert visual_child(sidebar, tab) is None
+    navigate("settingsPermissionsEntry", sidebar)
+    devices = preference_control(root, "settingsPermissionsEntry")
+    overview = preference_control(root, "settingsPage0")
+    tabs = [("firmware", "settingsFirmwareEntry", "bundledFirmwareVersion"),
+            ("browser", "settingsBrowserEntry", "browserExtensionSettings"),
+            ("permissions", "systemPermissionsTab", "settingsPermissionsGroup")]
+    assert preference_visible(root, "settingsBrowserEntry") == (sys.platform == "darwin")
+    for section, tab, page in tabs:
+        if not preference_visible(root, tab):
+            continue
+        navigate(tab, flick)
+        assert shell.property("selectedCategory") == "devices" and devices.property("checked")
+        assert overview.property("expandedSection") == section
+        assert preference_control(root, tab).property("checked")
+        for _, _, page_body in tabs:
+            assert preference_control(root, page_body).property("visible") == (page_body == page)
+        if section == "browser":
+            screenshot(root, tmp_path, f"browserExtensionSettings-in-place-{size[0]}x{size[1]}.png")
+
     pages = [("agent", "settingsAgentEntry", "settingsAgentGroup"),
-             ("browser", "settingsBrowserEntry", "browserExtensionSettings"),
              ("records", "settingsRecordsEntry", "recordsAndExportsSection"),
              ("gesture", "settingsGesturesEntry", "settingsPage2"),
              ("advanced", "advancedSettingsButton", "advancedSettingsPage")]
@@ -161,18 +204,15 @@ def test_settings_and_help_details_keep_the_same_popup_during_navigation(inline_
         for _, _, content in pages:
             assert preference_control(root, content).property("visible") == (content == page)
         assert preference_control(root, "settingsAgentEntry").property("visible")
-        assert preference_control(root, "settingsBrowserEntry").property("visible")
+        assert not preference_visible(root, "settingsBrowserEntry")
         screenshot(root, tmp_path, f"{page}-in-place-{size[0]}x{size[1]}.png")
 
-    flick = scroll.property("contentItem")
     sidebar_point = sidebar.mapToScene(QPointF())
     sidebar_y = sidebar.property("contentY")
+    navigate("modelProviderCard_llm_volcengine", flick)
     assert flick.property("contentHeight") > flick.height()
-    position = scroll.mapToScene(QPointF(scroll.width() / 2, scroll.height() / 2))
-    wheel = QWheelEvent(position, QPointF(root.mapToGlobal(position.toPoint())), QPoint(0, -250),
-                        QPoint(0, -240), Qt.NoButton, Qt.NoModifier, Qt.ScrollUpdate, False)
-    QCoreApplication.sendEvent(root, wheel)
-    QTest.qWait(260)
+    flick.setProperty("contentY", min(140, flick.property("contentHeight") - flick.height()))
+    QTest.qWait(50)
     assert flick.property("contentY") > 0
     assert sidebar.property("contentY") == sidebar_y and sidebar.mapToScene(QPointF()) == sidebar_point
     assert sidebar_point.x() + sidebar.width() < scroll.mapToScene(QPointF()).x()

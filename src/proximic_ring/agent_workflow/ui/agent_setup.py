@@ -70,7 +70,8 @@ class AgentSetup(QObject):
             return
         from ..extraction.workflow_model import configuration_error
         self._ready=installed()
-        settings=self.agent.owner._llm_settings() if hasattr(self.agent.owner,'_llm_settings') else None
+        get_settings = getattr(self.agent.owner, '_feature_llm_settings', None)
+        settings = get_settings('agent') if get_settings else getattr(self.agent.owner, '_llm_settings', lambda: None)()
         self._text_problem=configuration_error(settings)
         self.changed.emit()
 

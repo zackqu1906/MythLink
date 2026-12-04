@@ -5,7 +5,7 @@ Item {
     id: icon
     property string symbol: "home"
     property bool selected: false
-    property url asset: ""
+    property url asset: symbol === "models" ? "../assets/figma/icon-models.svg" : ""
     // Qt rounds fractional SVG bounds; callers can retain the exact export size.
     property size intrinsicSize: Qt.size(-1, -1)
     property real assetRotation: symbol === "chevron-right" ? -90 : symbol === "chevron-left" ? 90 : 0

@@ -68,7 +68,7 @@ UiScrollView {
                     required property var modelData
                     objectName: "homePermission_" + modelData.kind
                     Layout.fillWidth: true
-                    message: modelData.text + " 请在设置的“系统与权限”中管理。"
+                    message: modelData.text + " 请在「设置 → 设备与权限 → 系统权限」中管理。"
                     actionText: ""
                 }
             }

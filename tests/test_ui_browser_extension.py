@@ -17,6 +17,7 @@ from test_gesture_scenes import presentation
 from test_application_menus import configure
 from test_ring_gestures import request
 from test_inline_ui import inline_ui
+from test_ui_preferences import click_preference, preference_control
 from test_ui_shell import visual_child
 
 
@@ -78,6 +79,7 @@ def test_settings_component_loads_and_distinguishes_permission_from_protected_pa
 
 
 @pytest.mark.parametrize('size',[(1200,780),(940,700)])
+@pytest.mark.mac_only
 def test_connection_color_and_long_status_keep_browser_buttons_inside_settings(inline_ui,tmp_path,size):
     from PySide6.QtCore import QObject,QMetaObject,QPointF
     from PySide6.QtTest import QTest
@@ -90,8 +92,14 @@ def test_connection_color_and_long_status_keep_browser_buttons_inside_settings(i
         value=root.findChild(QObject,name) or visual_child(root.contentItem(), name)
         assert value is not None,name
         return value
-    dialog=item('runtimeSettingsDialog');QMetaObject.invokeMethod(dialog,'open');QTest.qWait(80)
-    QMetaObject.invokeMethod(item('settingsBrowserEntry'),'click');QTest.qWait(60)
+    dialog=item('runtimeSettingsDialog');QMetaObject.invokeMethod(dialog,'open')
+    pump_until(lambda: dialog.property('opened'))
+    click_preference(root, 'settingsPermissionsEntry', preference_control(root, 'preferencesSidebarScroll'))
+    QTest.qWait(50)
+    click_preference(root, 'settingsBrowserEntry')
+    QTest.qWait(60)
+    assert dialog.property('selectedCategory') == 'devices'
+    assert item('settingsPage0').property('expandedSection') == 'browser'
     group=item('browserExtensionSettings')
     scroll=item('runtimeSettingsScroll').property('contentItem')
     scroll.setProperty('contentY',group.mapToItem(scroll.property('contentItem'),QPointF()).y()-16)
@@ -272,6 +280,7 @@ def test_ring_builtin_media_uses_extension_ack_custom_key_stays_a_key(presentati
 
 @pytest.mark.parametrize('browser', ['chrome', 'safari'])
 @pytest.mark.parametrize('size', [(1200, 780), (700, 700)])
+@pytest.mark.mac_only
 def test_setup_guide_precedes_navigation_and_keeps_steps_and_actions_accessible(inline_ui, monkeypatch, tmp_path, browser, size):
     import os
     from PySide6.QtCore import QObject, QMetaObject, QPointF
@@ -300,7 +309,10 @@ def test_setup_guide_precedes_navigation_and_keeps_steps_and_actions_accessible(
         assert QMetaObject.invokeMethod(item(name), 'click')
         QTest.qWait(30)
     QMetaObject.invokeMethod(item('runtimeSettingsDialog'), 'open')
+    click('settingsPermissionsEntry')
     click('settingsBrowserEntry')
+    assert item('runtimeSettingsDialog').property('selectedCategory') == 'devices'
+    assert item('settingsPage0').property('expandedSection') == 'browser'
     click('connectChromeExtension' if browser == 'chrome' else 'connectSafariExtension')
     guide = item('browserExtensionSetup')
     pump_until(lambda: guide.property('opened'))

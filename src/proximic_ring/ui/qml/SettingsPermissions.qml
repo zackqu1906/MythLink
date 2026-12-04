@@ -9,7 +9,7 @@ PreferenceSection {
     readonly property var input: controller.inlineInput
     readonly property bool mac: Qt.platform.os === "osx"
     objectName: "settingsPermissionsGroup"
-    title: "系统与权限"
+    title: "系统权限"
     PreferenceRow {
         visible: pane.mac
         Layout.fillWidth: true; title: "应用权限"; description: "蓝牙、麦克风、辅助功能与屏幕录制的授权状态。"

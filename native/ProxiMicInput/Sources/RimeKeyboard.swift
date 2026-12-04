@@ -115,6 +115,69 @@ struct RimeShiftTap {
     }
 }
 
+final class RimeLanguageHUD {
+    private let window = InputPaletteWindow(contentRect: .zero,
+        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    private let label = NSTextField(labelWithString: "")
+    private var dismissTimer: Timer?
+    var isVisible: Bool { window.isVisible }
+
+    init() {
+        window.identifier = NSUserInterfaceItemIdentifier("mythlink-rime-language-hud")
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.isFloatingPanel = true
+        window.ignoresMouseEvents = true
+        window.hidesOnDeactivate = false
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = true
+        window.isReleasedWhenClosed = false
+        window.animationBehavior = .none
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+
+        let surface = InputPaletteSurface()
+        label.alignment = .center
+        label.font = .systemFont(ofSize: 20, weight: .medium)
+        label.textColor = .secondaryLabelColor
+        label.translatesAutoresizingMaskIntoConstraints = false
+        surface.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.centerXAnchor.constraint(equalTo: surface.centerXAnchor),
+            label.centerYAnchor.constraint(equalTo: surface.centerYAnchor)
+        ])
+        window.contentView = surface
+    }
+
+    func show(_ mode: RimeKeyboardMode, caret: NSRect, clientLevel: Int32) {
+        guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(caret.insetBy(dx: -1, dy: -1)) }) else {
+            hide()
+            return
+        }
+        let bounds = screen.visibleFrame
+        let size = NSSize(width: 68, height: InputPaletteStyle.rowHeight + 6)
+        let gap = InputPaletteStyle.caretGap
+        let below = caret.minY - size.height - gap
+        let y = below >= bounds.minY ? below : caret.maxY + gap
+        let origin = NSPoint(x: max(bounds.minX, min(caret.maxX + gap, bounds.maxX - size.width)),
+                             y: max(bounds.minY, min(y, bounds.maxY - size.height)))
+        label.stringValue = mode == .english ? "英文" : "中文"
+        window.level = NSWindow.Level(rawValue: max(NSWindow.Level.floating.rawValue, Int(clientLevel) + 1))
+        window.setFrame(NSRect(origin: origin, size: size), display: true)
+        window.orderFrontRegardless()
+
+        dismissTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.85, repeats: false) { [weak self] _ in self?.hide() }
+        dismissTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func hide() {
+        dismissTimer?.invalidate()
+        dismissTimer = nil
+        window.orderOut(nil)
+    }
+}
+
 private final class RimeCandidateCell: NSButtonCell {
     static let horizontalPadding: CGFloat = 10
 
@@ -141,10 +204,27 @@ final class RimeCandidatePanel: NSObject {
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
     }
 
+    func showAnalysisStatus(caret: NSRect, clientLevel: Int32) {
+        guard let screen = screen(containing: caret) else { hide(); return }
+        let label = NSTextField(labelWithString: "分析中…")
+        label.font = .systemFont(ofSize: RimeKeyboardPreferences.fontSize, weight: .medium)
+        label.textColor = .secondaryLabelColor
+        label.translatesAutoresizingMaskIntoConstraints = false
+        let surface = InputPaletteSurface()
+        surface.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.centerXAnchor.constraint(equalTo: surface.centerXAnchor),
+            label.centerYAnchor.constraint(equalTo: surface.centerYAnchor)
+        ])
+        let size = NSSize(width: ceil(label.intrinsicContentSize.width) + 28,
+                          height: max(InputPaletteStyle.rowHeight, ceil(label.intrinsicContentSize.height) + 12))
+        window.ignoresMouseEvents = true
+        window.contentView = surface
+        position(size: size, caret: caret, clientLevel: clientLevel, bounds: screen.visibleFrame)
+    }
+
     func update(_ composition: RimeComposition, caret: NSRect?, clientLevel: Int32, forceVertical: Bool = false) {
-        guard !composition.candidates.isEmpty, let caret, let screen = NSScreen.screens.first(where: {
-            $0.frame.intersects(caret) || $0.frame.contains(caret.origin)
-        }) else { hide(); return }
+        guard !composition.candidates.isEmpty, let caret, let screen = screen(containing: caret) else { hide(); return }
 
         let horizontal = !forceVertical && RimeKeyboardPreferences.layout == .horizontal
         let fontSize = RimeKeyboardPreferences.fontSize
@@ -220,8 +300,16 @@ final class RimeCandidatePanel: NSObject {
             rows.trailingAnchor.constraint(equalTo: surface.trailingAnchor),
             rows.bottomAnchor.constraint(equalTo: surface.bottomAnchor)
         ])
+        window.ignoresMouseEvents = false
         window.contentView = surface
-        let size = rows.fittingSize
+        position(size: rows.fittingSize, caret: caret, clientLevel: clientLevel, bounds: bounds)
+    }
+
+    private func screen(containing caret: NSRect) -> NSScreen? {
+        NSScreen.screens.first { $0.frame.intersects(caret) || $0.frame.contains(caret.origin) }
+    }
+
+    private func position(size: NSSize, caret: NSRect, clientLevel: Int32, bounds: NSRect) {
         let below = caret.minY - size.height - InputPaletteStyle.caretGap
         let y = below >= bounds.minY ? below : caret.maxY + InputPaletteStyle.caretGap
         let x = max(bounds.minX, min(caret.minX, bounds.maxX - size.width))

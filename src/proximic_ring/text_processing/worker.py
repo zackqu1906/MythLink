@@ -49,7 +49,7 @@ class TextProcessingWorker:
         self._intent_router = intent_router or ClefIntentRouter()
         self._context_provider = context_provider or ScreenContextProvider()
         from .context_preparation import ContextPreparationProvider
-        self._context_preparer = ContextPreparationProvider()
+        self._context_preparer = ContextPreparationProvider(self._processor)
         self._queue: queue.SimpleQueue[
             TextProcessingRequest | InputModeRoutingRequest | _WarmupTask | None
         ] = queue.SimpleQueue()
@@ -86,11 +86,11 @@ class TextProcessingWorker:
             return
         self._queue.put(request)
 
-    def capture_context(self, target):
+    def capture_context(self, target, **capture_options):
         if self._closed.is_set():
             from .screen_context import unavailable
             return unavailable("截图采集服务已关闭")
-        return self._context_provider.prefetch(target)
+        return self._context_provider.prefetch(target, **capture_options)
 
     def warmup_router(self):
         def work():
@@ -100,8 +100,8 @@ class TextProcessingWorker:
                 pass  # The actual route reports installation/startup errors.
         threading.Thread(target=work, name="IntentRouterWarmup", daemon=True).start()
 
-    def prepare_context(self, capture, settings):
-        return self._context_preparer.prefetch(capture, settings)
+    def prepare_context(self, capture, settings, **options):
+        return self._context_preparer.prefetch(capture, settings, **options)
 
     def cancel_request(self, request_id: int) -> None:
         """Suppress a queued/running request's result.

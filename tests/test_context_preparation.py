@@ -55,6 +55,40 @@ def test_preparation_starts_after_ocr_once_and_separates_raw_evidence():
         provider.close()
 
 
+def test_cancelled_keyboard_ocr_does_not_start_online_preparation():
+    processor, calls = processor_returning(SUMMARY_TEXT)
+    provider = ContextPreparationProvider(processor)
+    capture = Future()
+    cancelled = threading.Event()
+    try:
+        prepared = provider.prefetch(capture, settings(), cancelled=cancelled.is_set)
+        cancelled.set()
+        capture.set_result(raw_capture())
+        assert prepared.result(2)["status"] == "unavailable"
+        assert not calls
+    finally:
+        provider.close()
+
+
+def test_keyboard_model_receives_only_prepared_read_only_screen_text():
+    from proximic_ring.text_processing.screen_context import ScreenContext
+
+    processor, calls = processor_returning('{"suggestions":["明天上午见。"]}')
+    context = ScreenContext({"status": "ok", "processing": "llm_compact", **SUMMARY,
+                             "ocr_lines": ["原始窗口 OCR"], "process_id": 111},
+                            evidence={"screenshot_png": b"private fixture", "context_preparation": {"trace": True}})
+    assert processor.suggest_keyboard_polish(
+        settings(), "明天上午见见", "前文", "后文", screen_context=context
+    ) == ["明天上午见。"]
+    request = calls[0]["input"]
+    assert "只读资料" in request[0]["content"][0]["text"]
+    payload = json.loads(request[1]["content"][0]["text"])
+    assert payload == {"text": "明天上午见见", "context_before": "前文", "context_after": "后文",
+                       "screen_context": {key: SUMMARY[key] for key in ("scene", "topic", "context", "uncertain")}}
+    processor.suggest_keyboard_polish(settings(), "明天上午见见", "", "", screen_context=raw_capture())
+    assert "screen_context" not in json.loads(calls[1]["input"][1]["content"][0]["text"])
+
+
 def test_general_window_preserves_columns_and_chat_layout_failure_does_not_send_whole_window():
     raw = raw_capture()
     raw["application"] = "example.editor"

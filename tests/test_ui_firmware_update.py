@@ -129,7 +129,7 @@ def test_release_timeout_never_uploads(updater):
 
 def test_real_qml_settings_entry_and_locked_actions(inline_ui, monkeypatch, tmp_path):
     from PySide6.QtCore import QMetaObject
-    from test_ui_preferences import click_preference
+    from test_ui_preferences import click_preference, preference_control, preference_visible
     c, _, _, root, _ = inline_ui
     root.resize(1100, 780)
     root.show()
@@ -138,8 +138,14 @@ def test_real_qml_settings_entry_and_locked_actions(inline_ui, monkeypatch, tmp_
     assert dialog is not None
     QMetaObject.invokeMethod(dialog, 'open')
     QTest.qWait(200)
-    click_preference(root, 'settingsFirmwareEntry')
+    click_preference(root, 'settingsPermissionsEntry', preference_control(root, 'preferencesSidebarScroll'))
+    QTest.qWait(50)
+    assert dialog.property('selectedCategory') == 'devices'
+    if preference_visible(root, 'settingsFirmwareEntry'):
+        click_preference(root, 'settingsFirmwareEntry')
     QTest.qWait(200)
+    assert dialog.property('selectedCategory') == 'devices'
+    assert preference_control(root, 'settingsPage0').property('expandedSection') == 'firmware'
     assert root.findChild(QObject, 'startFirmwareUpdateButton').property('visible')
     assert root.findChild(QObject, 'bundledFirmwareVersion').property('text') == c.firmwareUpdate.bundledVersion
     assert not root.findChild(QObject, 'startFirmwareUpdateButton').property('enabled')

@@ -102,7 +102,7 @@ def test_packaged_entrypoint_uses_own_executable_without_python_or_ui(monkeypatc
 
 @pytest.mark.parametrize('size',[(1200,780),(940,700)])
 def test_setup_ui_routes_and_large_download_progress(inline_ui,monkeypatch,tmp_path,size):
-    from PySide6.QtCore import QObject,QMetaObject,QPointF
+    from PySide6.QtCore import Q_ARG,QObject,QMetaObject,QPointF
     from PySide6.QtTest import QTest
     from proximic_ring.agent_workflow.ui import agent_setup as setup_module
     owner,_,_,root,_=inline_ui;setup=owner.agent.setup
@@ -110,13 +110,13 @@ def test_setup_ui_routes_and_large_download_progress(inline_ui,monkeypatch,tmp_p
     monkeypatch.setenv('PROXIMIC_EMBEDDING_RUNTIME',str(tmp_path/'model'))
     setup.refresh()
     dialog=root.findChild(QObject,'runtimeSettingsDialog')
-    root.resize(*size);root.show();QMetaObject.invokeMethod(dialog,'open');QTest.qWait(100)
+    root.resize(*size);root.show();QMetaObject.invokeMethod(root,'showSettingsCategory',Q_ARG('QVariant','agent'));QTest.qWait(100)
     def item(name):
         value=root.findChild(QObject,name);assert value is not None,name
         return value
     group=item('settingsAgentGroup')
     rows=[obj.property('title') for obj in group.findChildren(QObject) if obj.property('title')]
-    assert rows==['连接 Codex','语义召回模型','下一步推荐','自动整理任务']
+    assert rows==['连接 Codex','语义召回模型','下一步推荐','自动整理任务','Workflow 模型']
     assert item('agentEmbeddingStatus').property('text')=='未下载'
     assert item('agentEmbeddingDownloadButton').property('text')=='下载模型'
     switch=item('agentWorkflowAutoSwitch')
@@ -140,7 +140,7 @@ def test_setup_ui_routes_and_large_download_progress(inline_ui,monkeypatch,tmp_p
     monkeypatch.setattr(setup_module,'installed',lambda:True);setup.refresh()
     owner.agent._connection_state='ready';owner.agent.changed.emit();QTest.qWait(20)
     for name in ['agentConnectionStatus','agentEmbeddingStatus']:
-        assert item(name).property('color').name()=='#16875c'
+        assert item(name).property('color').name()=='#16703f'
     assert item('agentEmbeddingStatus').property('text')=='已下载'
     assert item('agentEmbeddingDownloadButton').property('text')=='校验模型'
     assert not item('agentEmbeddingProgress').property('visible')
@@ -152,5 +152,5 @@ def test_setup_ui_routes_and_large_download_progress(inline_ui,monkeypatch,tmp_p
     for name in ['agentConnectButton','agentEmbeddingDownloadButton','agentWorkflowAutoSwitch']:
         button=item(name);right=button.mapToScene(QPointF(button.width(),0)).x()
         assert 0<right<=root.width()
-    assert item('agentConnectButton').height()==item('agentEmbeddingDownloadButton').height()==42
+    assert item('agentConnectButton').height()==item('agentEmbeddingDownloadButton').height()==40
     QMetaObject.invokeMethod(dialog,'close')

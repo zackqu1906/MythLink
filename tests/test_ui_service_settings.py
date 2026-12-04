@@ -20,20 +20,65 @@ def click(root, name):
     assert QMetaObject.invokeMethod(item(root, name), "click")
 
 
-def open_page(root, page):
-    from PySide6.QtCore import Q_ARG, QMetaObject
+def open_category(root, name):
     from PySide6.QtTest import QTest
+
     root.setProperty("currentPage", 0)
     root.show()
-    assert QMetaObject.invokeMethod(root, "showSettings", Q_ARG("QVariant", page))
-    QTest.qWait(160)
     dialog = item(root, "runtimeSettingsDialog")
-    assert item(root, "advancedSettingsPage").property("visible")
+    if not dialog.property("visible"):
+        QTest.qWait(35)
+        click(root, "runtimeSettingsButton")
     for _ in range(30):
-        if dialog.property("opacity") >= 0.999:
+        if dialog.property("opened"):
             break
         QTest.qWait(20)
-    assert dialog.property("opacity") >= 0.999
+    assert dialog.property("opened")
+    click(root, name)
+    QTest.qWait(35)
+
+
+def open_models(root):
+    open_category(root, "advancedSettingsButton")
+    assert item(root, "modelCatalog").property("visible")
+
+
+def choose_model(root, picker, model_id):
+    from PySide6.QtCore import Q_ARG, QMetaObject
+    from PySide6.QtTest import QTest
+
+    control = item(root, picker)
+    assert control.property("visible") and control.property("enabled")
+    rows = control.property("model")
+    if hasattr(rows, "toVariant"):
+        rows = rows.toVariant()
+    index = next((i for i, row in enumerate(rows) if row["id"] == model_id), None)
+    assert index is not None, f"{model_id} is unavailable in {picker}"
+    assert QMetaObject.invokeMethod(control, "activated", Q_ARG(int, index))
+    QTest.qWait(30)
+
+
+def edit_provider(root, kind, provider):
+    from PySide6.QtTest import QTest
+
+    click(root, f"modelProviderCard_{kind}_{provider}")
+    QTest.qWait(30)
+    assert item(root, "modelProviderDetail").property("visible")
+
+
+def set_provider_field(root, field, value):
+    control = item(root, "modelProviderField_" + field)
+    assert control.property("visible")
+    control.setProperty("text", value)
+    return control
+
+
+def save_provider(root):
+    from PySide6.QtTest import QTest
+
+    click(root, "modelProviderSaveButton")
+    QTest.qWait(40)
+    assert not item(root, "modelProviderDetail").property("visible"), item(root, "modelProviderSaveError").property("text")
 
 
 def settings(controller):
@@ -52,7 +97,8 @@ def test_sensevoice_download_progress_tracks_current_connection(inline_ui):
     import threading
     c, _, _, root, _ = inline_ui
     c.asrBackend = "streaming_sensevoice"
-    open_page(root, 4)
+    open_models(root)
+    click(root, "modelToolsButton")
     bar = item(root, "senseVoiceDownloadProgress")
     connection = c._disconnect_event
     assert not bar.isVisible()
@@ -74,67 +120,59 @@ def screenshot(root, tmp_path, name):
 
 @pytest.mark.parametrize("inline_ui", [{}, {"llm/provider": "volcengine"}], indirect=True)
 def test_ark_defaults_to_pro_and_can_select_flash(inline_ui):
-    from PySide6.QtCore import Q_ARG, QMetaObject
-
     controller, _, _, root, _ = inline_ui
-    controller.llmProvider = "volcengine"
-    open_page(root, 5)
-    combo = item(root, "llmModelCombo")
-    assert combo.property("displayText") == "DeepSeek V4 Pro"
-    assert controller._llm_settings().model == "deepseek-v4-pro-ga-260813"
-
-    combo.setProperty("currentIndex", 1)
-    assert QMetaObject.invokeMethod(combo, "activated", Q_ARG(int, 1))
+    pro = "deepseek-v4-pro-ga-260813"
+    flash = "deepseek-v4-1-flash-260910"
+    open_models(root)
+    edit_provider(root, "llm", "volcengine")
+    assert item(root, "modelProviderModelName_0").property("text") == pro
+    set_provider_field(root, "apiKey", "ark-test-key")
+    save_provider(root)
+    open_category(root, "settingsAudioEntry")
+    choose_model(root, "speechTextModelPicker", f"volcengine:{pro}")
+    assert controller._llm_settings().model == pro
+    choose_model(root, "speechTextModelPicker", f"volcengine:{flash}")
     assert controller._llm_settings().model == "deepseek-v4-1-flash-260910"
-    assert controller._settings.value("llm/model") == controller.llmModel
+    assert controller._settings.value("modelSelection/speechText") == f"volcengine:{flash}"
 
 
 @pytest.mark.parametrize("size", [(1200, 780), (940, 700)])
+@pytest.mark.parametrize("inline_ui", [{"llm/provider": "volcengine", "llm/model": "ep-existing-custom-model",
+                                        "llm/baseUrl": "https://example.invalid/api/v3",
+                                        "llm/apiKey": "test-only-text-key"}], indirect=True)
 def test_service_navigation_preserves_custom_profiles_and_live_voice(inline_ui, tmp_path, size):
-    from PySide6.QtCore import QPointF
+    from PySide6.QtCore import QMetaObject
     from PySide6.QtTest import QTest
 
     controller, bridge, _, root, _ = inline_ui
     controller.asrBackend = "funasr_nano"
-    controller.asrHotwords = "Mythlink\n常用人名"
     controller.asrApiKey = "test-only-asr-key"
-    controller.llmProvider = "volcengine"
-    controller.llmModel = "ep-existing-custom-model"
-    controller.llmBaseUrl = "https://example.invalid/api/v3"
-    controller.llmApiKey = "test-only-text-key"
     root.resize(*size)
     before, messages, bindings = settings(controller), list(bridge.messages), controller.gestureBindings
     phase = controller.inlineInput.status
-    open_page(root, 4)
-    assert item(root, "asrHotwordsGroup").property("visible")
-    assert not item(root, "asrOnlineGroup").property("visible")
+    open_models(root)
+    click(root, "modelToolsButton")
     assert item(root, "asrAdvancedGroup").property("visible")
     screenshot(root, tmp_path, f"speech-service-{size[0]}.png")
     scroll_bottom(root)
     screenshot(root, tmp_path, f"speech-service-advanced-{size[0]}.png")
     assert item(root, "asrPerformanceRow").property("visible")
-    click(root, "settingsApplyButton")
-    QTest.qWait(140)
-    assert not item(root, "runtimeSettingsDialog").property("visible")
-
-    open_page(root, 5)
-    assert not item(root, "localTextModelGroup").property("visible")
-    assert "ep-existing-custom-model" in item(root, "llmModelCombo").property("displayText")
-    assert item(root, "llmApiKeyField").property("displayText") != controller.llmApiKey
+    click(root, "modelToolsButton")
+    edit_provider(root, "llm", "volcengine")
+    assert item(root, "modelProviderModelName_0").property("text") == "ep-existing-custom-model"
+    key = item(root, "modelProviderField_apiKey")
+    assert key.property("text") == "test-only-text-key" and key.property("displayText") != key.property("text")
     screenshot(root, tmp_path, f"text-service-{size[0]}.png")
-    click(root, "showLlmApiKeyButton")
-    assert item(root, "llmApiKeyField").property("displayText") == controller.llmApiKey
+    reveal = next(child for child in key.parentItem().childItems() if child.property("text") == "显示")
+    assert QMetaObject.invokeMethod(reveal, "click")
+    assert key.property("displayText") == "test-only-text-key"
     click(root, "settingsApplyButton")
     QTest.qWait(140)
-    open_page(root, 5)
-    assert item(root, "llmApiKeyField").property("displayText") != controller.llmApiKey
-    scroll_bottom(root)
-    screenshot(root, tmp_path, f"text-service-advanced-{size[0]}.png")
-    for name in ("llmModelField", "settingsApplyButton"):
-        control = item(root, name)
-        point = control.mapToScene(QPointF())
-        assert 0 <= point.x() <= root.width() - control.width()
-        assert 0 <= point.y() <= root.height() - control.height()
+    open_models(root)
+    edit_provider(root, "llm", "volcengine")
+    assert item(root, "modelProviderField_apiKey").property("displayText") != "test-only-text-key"
+    open_category(root, "settingsAudioEntry")
+    assert "ep-existing-custom-model" in item(root, "speechTextModelPicker").property("displayText")
     click(root, "settingsApplyButton")
     QTest.qWait(120)
     assert not item(root, "runtimeSettingsDialog").property("visible")
@@ -148,75 +186,88 @@ def test_service_navigation_preserves_custom_profiles_and_live_voice(inline_ui, 
 def test_online_speech_form_retains_connection_locks_and_live_gain(inline_ui, state):
     controller, bridge, _, root, _ = inline_ui
     controller.asrBackend = "volcengine"
-    controller.asrHotwords = "保留的本地热词"
     setattr(controller, "_" + state, True)
     controller._voice_runtime_ready = state == "connected"
     getattr(controller, state + "Changed").emit()
     before, messages = settings(controller), list(bridge.messages)
-    open_page(root, 4)
-    assert item(root, "asrOnlineGroup").property("visible")
-    assert not item(root, "asrHotwordsGroup").property("visible")
-    for name in ("asrBackendCombo", "asrLanguageCombo", "asrApiKeyField", "showAsrApiKeyButton"):
-        assert not item(root, name).property("enabled")
-    assert not item(root, "asrPerformanceRow").property("visible")
+    open_category(root, "settingsAudioEntry")
+    assert item(root, "speechModelPicker").property("visible")
+    assert not item(root, "speechModelPicker").property("enabled")
     assert item(root, "asrGainSlider").property("enabled")
     assert settings(controller) == before and bridge.messages == messages
 
 
-def test_service_editors_save_on_category_change_and_escape_without_touching_other_preferences(inline_ui):
+@pytest.mark.parametrize("inline_ui", [{"asr/funasrNanoHotwords": "星河计划, 小魏\n星河计划",
+                                        "asr/backend": "funasr_nano"}], indirect=True)
+def test_legacy_asr_hotwords_migrate_to_the_library_opened_from_audio_settings(inline_ui):
+    from PySide6.QtTest import QTest
+
+    controller, _, _, root, _ = inline_ui
+    assert controller._settings.value("asr/sharedHotwordsV1", type=bool)
+    assert controller.hotwords.store.enabled_words() == ("星河计划", "小魏")
+    assert "hotwords" not in controller._asr_backend_settings().options
+    open_category(root, "settingsAudioEntry")
+    click(root, "audioVocabularyButton")
+    QTest.qWait(150)
+    library = item(root, "personalHotwordSettings")
+    assert library.property("visible") and library.property("voiceBiasAvailable")
+    assert item(root, "hotwordList").property("count") == 2
+
+
+def test_catalog_saves_explicitly_without_touching_other_preferences(inline_ui):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
     controller, bridge, _, root, _ = inline_ui
     controller.asrBackend = "volcengine"
-    controller.llmProvider = "volcengine"
     messages, bindings, phase = list(bridge.messages), controller.gestureBindings, controller.inlineInput.status
-    open_page(root, 4)
+    open_models(root)
+    edit_provider(root, "asr", "volcengine")
     before = settings(controller)
-    field = item(root, "asrApiKeyField")
-    assert field.property("placeholderText") == "填写豆包语音 App Key"
-    field.forceActiveFocus(Qt.OtherFocusReason)
-    assert not field.property("placeholderText")
-    field.setProperty("text", " test-only-new-key ")
+    set_provider_field(root, "apiKey", "not saved")
     click(root, "preferencesNav1")
     QTest.qWait(120)
     assert item(root, "runtimeSettingsDialog").property("opened")
     assert not item(root, "advancedSettingsPage").property("visible")
+    assert settings(controller) == before
+
+    open_models(root)
+    edit_provider(root, "asr", "volcengine")
+    set_provider_field(root, "apiKey", " test-only-new-key ")
+    save_provider(root)
     assert controller.asrApiKey == "test-only-new-key"
     after = settings(controller)
-    assert {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)} == {"asr/volcengineApiKey"}
+    assert {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)} == {
+        "asr/volcengineApiKey", "asr/catalog/volcengine/models",
+    }
 
-    open_page(root, 5)
-    scroll_bottom(root)
+    edit_provider(root, "llm", "volcengine")
     before = settings(controller)
-    field = item(root, "llmModelField")
+    field = set_provider_field(root, "apiKey", "discarded-llm-key")
     field.forceActiveFocus(Qt.OtherFocusReason)
     assert field.property("activeFocus")
-    field.setProperty("text", "ep-new-custom-model")
     QTest.keyClick(root, Qt.Key_Escape)
     QTest.qWait(140)
     assert not item(root, "runtimeSettingsDialog").property("visible")
-    assert controller.llmModel == "ep-new-custom-model"
-    after = settings(controller)
-    assert {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)} == {"llm/model"}
+    assert settings(controller) == before
     assert controller.gestureBindings == bindings and controller.inlineInput.status == phase
     assert bridge.messages == messages
 
 
+@pytest.mark.parametrize("inline_ui", [{"llm/provider": "openai", "llm/model": "existing-compatible-model",
+                                        "llm/baseUrl": "https://example.invalid/v1"}], indirect=True)
 def test_local_and_existing_online_profiles_display_real_status_without_requests(inline_ui, tmp_path, monkeypatch):
-    from PySide6.QtCore import Q_ARG, QMetaObject
-    from PySide6.QtTest import QTest
-
     controller, bridge, _, root, _ = inline_ui
     monkeypatch.setattr(controller, "installLocalModel", lambda: pytest.fail("opening settings must not download"))
     monkeypatch.setattr(controller, "warmLocalModel", lambda: pytest.fail("opening settings must not load a model"))
-    controller.llmProvider = "local"
     controller.llmLocalServerPath = str(tmp_path / "missing-server")
     controller.llmLocalModelPath = str(tmp_path / "missing-model")
-    open_page(root, 5)
+    open_models(root)
     before, messages = settings(controller), list(bridge.messages)
+    edit_provider(root, "llm", "local")
+    assert item(root, "modelProviderModelPath_0").property("text") == str(tmp_path / "missing-model")
+    click(root, "modelProviderToolsButton")
     assert item(root, "localTextModelGroup").property("visible")
-    assert not item(root, "onlineTextModelGroup").property("visible")
     assert item(root, "installLocalModelButton").property("enabled")
     controller._local_model_installing = True
     controller._local_model_install_status = "测试下载：42%"
@@ -229,23 +280,16 @@ def test_local_and_existing_online_profiles_display_real_status_without_requests
     assert item(root, "installLocalModelButton").property("enabled")
     assert settings(controller) == before and bridge.messages == messages
 
-    # Legacy compatible services must not be relabelled as Ark or a preset model.
-    controller.llmProvider = "openai"
-    controller.llmModel = "existing-compatible-model"
-    controller.llmBaseUrl = "https://example.invalid/v1"
-    before = settings(controller)
-    combo = item(root, "llmProviderCombo")
-    assert QMetaObject.invokeMethod(combo, "activated", Q_ARG(int, 1))
-    QTest.qWait(20)
+    click(root, "modelToolsButton")
+    edit_provider(root, "llm", "openai")
     assert controller.llmProvider == "openai"
-    assert not item(root, "llmModelCombo").property("visible")
-    assert item(root, "onlineTextModelGroup").property("title") == "当前在线服务"
+    assert item(root, "modelProviderModelName_0").property("text") == "existing-compatible-model"
+    assert item(root, "modelProviderField_baseUrl").property("text") == "https://example.invalid/v1"
     assert settings(controller) == before and bridge.messages == messages
 
 
-def test_bailian_advanced_settings_use_separate_credentials_and_models(inline_ui):
-    from PySide6.QtCore import Q_ARG, QMetaObject
-    from proximic_ring.asr.backends.bailian import MESSAGE_MODEL, STREAMING_MODEL
+def test_bailian_catalog_selection_uses_separate_credentials_and_models(inline_ui):
+    from proximic_ring.asr.backends.bailian import MESSAGE_MODEL
 
     controller, _, _, root, _ = inline_ui
     controller.inlineInput.reset()
@@ -255,25 +299,16 @@ def test_bailian_advanced_settings_use_separate_credentials_and_models(inline_ui
     controller.asrBackend = "volcengine"
     controller.asrApiKey = "seed-test-only"
     controller.asrModel = "existing-seed-profile"
-    open_page(root, 4)
-
-    def select(name, index):
-        combo = item(root, name)
-        combo.setProperty("currentIndex", index)
-        assert QMetaObject.invokeMethod(combo, "activated", Q_ARG(int, index))
-
-    select("asrBackendCombo", 3)
-    assert controller.asrBackend == "bailian" and controller.asrModel == STREAMING_MODEL
-    assert not item(root, "asrApiKeyField").property("visible")
-    assert item(root, "bailianApiKeyField").property("text") == ""
-    select("bailianModelCombo", 1)
-    for name, value in (("bailianApiKeyField", "bailian-test-only"),
-                        ("bailianApiHostField", "example.cn-beijing.maas.aliyuncs.com")):
-        field = item(root, name)
-        assert field.property("visible") and field.property("enabled")
-        field.setProperty("text", value)
-        assert QMetaObject.invokeMethod(field, "editingFinished")
-    assert item(root, "bailianApiKeyField").property("displayText") != "bailian-test-only"
+    open_models(root)
+    edit_provider(root, "asr", "bailian")
+    assert item(root, "modelProviderField_apiKey").property("text") == ""
+    key = set_provider_field(root, "apiKey", "bailian-test-only")
+    set_provider_field(root, "apiHost", "example.cn-beijing.maas.aliyuncs.com")
+    assert key.property("displayText") != "bailian-test-only"
+    save_provider(root)
+    assert controller.asrBackend == "volcengine"
+    open_category(root, "settingsAudioEntry")
+    choose_model(root, "speechModelPicker", f"bailian:{MESSAGE_MODEL}")
     runtime = controller._runtime_settings()
     args = runtime.to_namespace()
     assert args.asr_model == [f"bailian={MESSAGE_MODEL}"]
@@ -282,10 +317,10 @@ def test_bailian_advanced_settings_use_separate_credentials_and_models(inline_ui
     assert "bailian-test-only" not in repr(runtime)
     practice = controller._practice_configuration()
     assert practice.asr.options == {"api_key": controller.bailianApiKey, "api_host": controller.bailianApiHost}
-    select("asrBackendCombo", 2)
+    choose_model(root, "speechModelPicker", "volcengine:existing-seed-profile")
     assert controller.asrModel == "existing-seed-profile"
     assert controller._runtime_settings().to_namespace().asr_option == ["volcengine.api_key=seed-test-only"]
-    select("asrBackendCombo", 3)
+    choose_model(root, "speechModelPicker", f"bailian:{MESSAGE_MODEL}")
     assert controller.asrModel == MESSAGE_MODEL
     assert controller._settings.value("asr/bailianApiKey") == "bailian-test-only"
     assert controller._settings.value("asr/volcengineApiKey") == "seed-test-only"
@@ -294,12 +329,16 @@ def test_bailian_advanced_settings_use_separate_credentials_and_models(inline_ui
 @pytest.mark.parametrize("inline_ui,initial", [({}, False), ({"llm/qwenThinkingEnabled": True}, True)],
                          indirect=["inline_ui"])
 def test_dictation_preferences_follow_selected_text_model(inline_ui, initial):
-    from PySide6.QtCore import Q_ARG, QMetaObject, QSettings
+    from PySide6.QtCore import QSettings
 
     controller, _, _, root, _ = inline_ui
-    root.show()
-    assert QMetaObject.invokeMethod(root, "showSettings", Q_ARG("QVariant", 0))
-    assert QMetaObject.invokeMethod(item(root, "settingsAudioEntry"), "clicked")
+    open_models(root)
+    for provider in ("bailian", "volcengine"):
+        edit_provider(root, "llm", provider)
+        set_provider_field(root, "apiKey", f"{provider}-test-key")
+        save_provider(root)
+    open_category(root, "settingsAudioEntry")
+    choose_model(root, "speechTextModelPicker", "bailian:qwen3.8-max")
     group = item(root, "settingsInputGroup")
     switch = item(root, "qwenThinkingSwitch")
     assert group.property("visible") and "qwen3.8-max" in group.property("description")
@@ -311,42 +350,56 @@ def test_dictation_preferences_follow_selected_text_model(inline_ui, initial):
     controller._settings.sync()
     saved = QSettings(controller._settings.fileName(), QSettings.IniFormat)
     assert saved.value("llm/qwenThinkingEnabled", type=bool) is not initial
-    controller.llmProvider = "volcengine"
-    assert not switch.property("visible") and controller.llmModel in group.property("description")
-    controller.llmProvider = "local"
-    assert controller._llm_settings().model in group.property("description") and not switch.property("visible")
-    controller.llmProvider = "bailian"
+    choose_model(root, "speechTextModelPicker", "volcengine:deepseek-v4-pro-ga-260813")
+    assert not switch.property("visible") and controller.activeTextModel in group.property("description")
+    choose_model(root, "speechTextModelPicker", "bailian:qwen3.8-max")
     assert switch.property("visible") and switch.property("checked") is not initial
     assert controller.routedEditVariant == "hybrid_edit_v1"
     assert item(root, "routedEditVariantCombo").property("currentText") == "规则＋模型编辑（默认）"
 
 
-def test_switch_online_model_services_restores_independent_credentials(inline_ui):
-    from PySide6.QtCore import Q_ARG, QMetaObject, QSettings
-    from proximic_ring.text_processing.service_profiles import load_service
+def test_switch_online_model_services_restores_independent_credentials(inline_ui, tmp_path, monkeypatch):
+    from PySide6.QtCore import QPointF, QSettings, Qt
+    from PySide6.QtTest import QTest
+    from proximic_ring.text_processing.service_profiles import TextModelCatalog
 
     controller, _, _, root, _ = inline_ui
-    assert controller.llmProvider == "bailian" and controller.llmModel == "qwen3.8-max"
+    for key in ("DASHSCOPE_API_KEY", "ARK_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    controller.llmLocalServerPath = str(tmp_path / "missing-server")
+    controller.llmLocalModelPath = str(tmp_path / "missing-model")
+    assert controller._llm_settings().provider == "bailian" and controller.activeTextModel == "qwen3.8-max"
     assert controller.routedEditVariant == "hybrid_edit_v1"
-    open_page(root, 5)
-    combo = item(root, "llmOnlineServiceCombo")
-    assert combo.property("currentIndex") == 0
-    controller.llmApiKey = "qwen-test-key"
-    controller.llmBaseUrl = "https://qwen.example.test/v1"
-    assert QMetaObject.invokeMethod(combo, "activated", Q_ARG(int, 1))
-    assert controller.llmProvider == "volcengine" and controller.llmApiKey == ""
-    assert controller.llmApiKeyEnv == "ARK_API_KEY"
-    controller.llmApiKey = "ark-test-key"
-    controller.llmModel = "deepseek-v4-1-flash-260910"
+    open_category(root, "settingsAudioEntry")
+    setup = item(root, "speechTextModelPickerSetup")
+    assert setup.property("visible") and not item(root, "speechTextModelPicker").property("visible")
+    point = setup.mapToScene(QPointF(setup.width() / 2, setup.height() / 2)).toPoint()
+    QTest.mouseClick(root, Qt.LeftButton, Qt.NoModifier, point)
+    QTest.qWait(35)
+    assert item(root, "modelCatalog").property("visible") and item(root, "modelCatalog").property("focusKind") == "llm"
+    edit_provider(root, "llm", "bailian")
+    set_provider_field(root, "apiKey", "qwen-test-key")
+    set_provider_field(root, "baseUrl", "https://qwen.example.test/v1")
+    save_provider(root)
+    edit_provider(root, "llm", "volcengine")
+    assert item(root, "modelProviderField_apiKey").property("text") == ""
+    set_provider_field(root, "apiKey", "ark-test-key")
+    save_provider(root)
+    open_category(root, "settingsAudioEntry")
+    choose_model(root, "speechTextModelPicker", "volcengine:deepseek-v4-1-flash-260910")
+    published = controller._llm_settings()
+    assert published.provider == "volcengine" and published.api_key == "ark-test-key"
+    assert published.api_key_env == "ARK_API_KEY"
     controller._settings.sync()
     saved = QSettings(controller._settings.fileName(), QSettings.IniFormat)
-    assert load_service(saved).model == controller.llmModel
-    assert QMetaObject.invokeMethod(combo, "activated", Q_ARG(int, 0))
-    assert controller.llmModel == "qwen3.8-max" and controller.llmApiKey == "qwen-test-key"
-    assert controller.llmBaseUrl == "https://qwen.example.test/v1" and controller.llmApiKeyEnv == "DASHSCOPE_API_KEY"
-    controller.llmProvider = "local"
-    assert controller._llm_settings().api_key == ""
-    controller.llmProvider = controller.lastOnlineLlmProvider
-    assert controller.llmProvider == "bailian" and controller.llmApiKey == "qwen-test-key"
-    controller.llmProvider = "volcengine"
-    assert controller.llmModel == "deepseek-v4-1-flash-260910" and controller.llmApiKey == "ark-test-key"
+    reloaded = TextModelCatalog(saved)
+    assert saved.value("llm/model") == published.model
+    assert reloaded.resolve(reloaded.default_model_id()).api_key == published.api_key
+    assert reloaded.default_model_id() == "volcengine:deepseek-v4-1-flash-260910"
+    choose_model(root, "speechTextModelPicker", "bailian:qwen3.8-max")
+    selected = controller._llm_settings()
+    assert selected.model == "qwen3.8-max" and selected.api_key == "qwen-test-key"
+    assert selected.base_url == "https://qwen.example.test/v1" and selected.api_key_env == "DASHSCOPE_API_KEY"
+    choose_model(root, "speechTextModelPicker", "volcengine:deepseek-v4-1-flash-260910")
+    selected = controller._llm_settings()
+    assert selected.model == "deepseek-v4-1-flash-260910" and selected.api_key == "ark-test-key"

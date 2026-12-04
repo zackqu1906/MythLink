@@ -8,6 +8,7 @@ ColumnLayout {
     property var notes
     property string sourceId: ""
     readonly property var entries: notes ? notes.entries : []
+    signal modelSettingsRequested()
     spacing: 12
 
     FigmaTheme { id: theme }
@@ -24,21 +25,26 @@ ColumnLayout {
         id: syncActions
         readonly property string message: page.notes ? page.notes.statusMessage : ""
         readonly property bool canRetry: page.notes ? page.notes.canRetry : false
-        visible: !!message || canRetry
         Layout.fillWidth: true
         spacing: 12
         UiNotice {
             objectName: "voiceNotesStatus"
+            visible: !!syncActions.message || syncActions.canRetry
             Layout.fillWidth: true
             text: syncActions.message
             warning: page.notes ? page.notes.statusWarning : false
         }
-        Item { Layout.fillWidth: true; visible: !syncActions.message }
+        Item { Layout.fillWidth: true; visible: !syncActions.message && !syncActions.canRetry }
         FigmaAction {
             objectName: "voiceNotesRetry"
             visible: syncActions.canRetry
             text: "重试"
             onClicked: page.notes.retry()
+        }
+        FigmaAction {
+            objectName: "voiceNotesModelsButton"
+            text: "模型设置"
+            onClicked: page.modelSettingsRequested()
         }
     }
 

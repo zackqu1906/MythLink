@@ -155,8 +155,8 @@ ColumnLayout {
             title: "中英文切换"
             setting: "englishShortcut"
             options: [
-                { label: "Control + Shift + 空格", value: "controlShiftSpace" },
                 { label: "轻按 Shift", value: "shift" },
+                { label: "Control + Shift + 空格", value: "controlShiftSpace" },
                 { label: "关闭快捷键", value: "disabled" }
             ]
         }
@@ -165,10 +165,9 @@ ColumnLayout {
     FigmaFormGroup {
         flat: true
         Layout.fillWidth: true
-        title: "词库"
         FigmaFormRow {
             preferenceStyle: true
-            title: "自定义词库"
+            title: "热词库"
             FigmaAction {
                 objectName: "keyboardVocabularyButton"
                 Layout.alignment: Qt.AlignRight

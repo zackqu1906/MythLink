@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Basic as Basic
 import QtQuick.Layouts
 
 ColumnLayout {
@@ -8,15 +9,56 @@ ColumnLayout {
     property string expandedSection: "general"
     signal resetScrollRequested()
     onExpandedSectionChanged: resetScrollRequested()
+    signal subsectionRequested(string key)
     signal detailRequested(int page)
-    signal advancedSettingsRequested(int page)
+    signal modelSetupRequested(string kind)
+    signal hotwordLibraryRequested()
     signal gpuSetupRequested()
     signal logRequested()
     signal voiceHistoryRequested()
     signal browserSetupRequested(string browser)
-    readonly property real advancedSpeechPosition: advancedServices.y + advancedServices.speechServicesPosition
-    readonly property real advancedTextPosition: advancedServices.y + advancedServices.textServicesPosition
+    property string modelToolsKind: ""
+    readonly property var subsectionGroups: [
+        {category: "keyboard", tabs: [
+            {key: "keyboard", text: "输入设置", objectName: "keyboardInputSettingsTab"},
+            {key: "keyboardAi", text: "AI 润色", objectName: "keyboardAiSettingsButton"}
+        ]},
+        {category: "audio", tabs: [
+            {key: "audio", text: "语音输入", objectName: "speechInputSettingsTab"},
+            {key: "notes", text: "语音随记", objectName: "settingsVoiceNotesEntry"}
+        ]},
+        {category: "devices", tabs: [
+            {key: "permissions", text: "系统权限", objectName: "systemPermissionsTab",
+                available: Qt.platform.os === "osx" || pane.controller.inlineInput.windowsInputMethodSetup},
+            {key: "firmware", text: "戒指", objectName: "settingsFirmwareEntry"},
+            {key: "browser", text: "浏览器", objectName: "settingsBrowserEntry", available: Qt.platform.os === "osx"}
+        ]}
+    ]
+    readonly property string sidebarCategory: sidebarCategoryFor(expandedSection)
+    readonly property var visibleSubsections: subsectionsFor(sidebarCategory)
     spacing: 18
+
+    function sidebarCategoryFor(subsection) {
+        const group = subsectionGroups.find(item => item.tabs.some(tab => tab.key === subsection))
+        return group ? group.category : subsection
+    }
+
+    function subsectionsFor(category) {
+        const group = subsectionGroups.find(item => item.category === category)
+        return group ? group.tabs.filter(tab => tab.available !== false) : []
+    }
+
+    function defaultSubsectionFor(category) {
+        const options = subsectionsFor(sidebarCategoryFor(category))
+        return !options.length || options.some(tab => tab.key === category) ? category : options[0].key
+    }
+
+    function showModelCatalog(kind) {
+        modelToolsKind = ""
+        modelCatalog.focusKind = kind
+        modelCatalog.reset()
+        resetScrollRequested()
+    }
 
     function stage1Sensitivity(threshold) {
         const safe = Math.max(0.001, Math.min(0.05, Number(threshold)))
@@ -28,6 +70,62 @@ ColumnLayout {
     }
 
     FigmaTheme { id: theme }
+    Basic.TabBar {
+        id: subsectionBar
+        objectName: "settingsSubsectionTabs"
+        Layout.alignment: Qt.AlignLeft
+        visible: pane.visibleSubsections.length > 1
+        currentIndex: pane.visibleSubsections.findIndex(tab => tab.key === pane.expandedSection)
+        padding: 3
+        spacing: 3
+        background: Rectangle {
+            radius: 9
+            color: theme.subtle
+            border.color: theme.line
+        }
+        Repeater {
+            id: subsectionButtons
+            model: pane.visibleSubsections
+            delegate: Basic.TabButton {
+                id: tab
+                required property int index
+                required property var modelData
+                objectName: modelData.objectName
+                text: modelData.text
+                width: 98
+                implicitHeight: 30
+                hoverEnabled: true
+                activeFocusOnTab: true
+                font.family: theme.family
+                font.pixelSize: 14
+                font.weight: checked ? Font.DemiBold : Font.Normal
+                onClicked: if (pane.expandedSection !== modelData.key) pane.subsectionRequested(modelData.key)
+                Keys.onLeftPressed: requestAdjacent(-1)
+                Keys.onRightPressed: requestAdjacent(1)
+                function requestAdjacent(offset) {
+                    const adjacent = subsectionButtons.itemAt(index + offset)
+                    if (adjacent) {
+                        pane.subsectionRequested(adjacent.modelData.key)
+                        adjacent.forceActiveFocus(Qt.TabFocusReason)
+                    }
+                }
+                background: Rectangle {
+                    radius: 6
+                    color: tab.checked || tab.down ? theme.selection : tab.hovered ? theme.background : "transparent"
+                    border.color: theme.primary
+                    border.width: tab.visualFocus ? 2 : 0
+                }
+                contentItem: Text {
+                    text: tab.text
+                    font: tab.font
+                    color: tab.checked ? theme.primary : theme.muted
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
+            }
+        }
+    }
+
     PreferencesOverview {
         visible: pane.expandedSection === "records" || pane.expandedSection === "permissions"
         Layout.fillWidth: true
@@ -48,7 +146,7 @@ ColumnLayout {
         visible: pane.expandedSection === "keyboard"
         settings: pane.controller.inlineInput.keyboardPreferences
         showHeading: false
-        onVocabularyRequested: pane.detailRequested(11)
+        onVocabularyRequested: pane.hotwordLibraryRequested()
     }
 
     ColumnLayout {
@@ -63,7 +161,7 @@ ColumnLayout {
         FigmaFormRow {
             preferenceStyle: true
             title: "润色建议"
-            description: "输入停顿时，将光标附近的文字交给所选模型。选中建议后替换。"
+            description: "连续上屏至少 4 个字后停顿约 1 秒。光标附近的文字会交给所选模型，选中建议后替换。"
             PreferenceSwitch {
                 objectName: "keyboardPolishSwitch"
                 Layout.alignment: Qt.AlignRight
@@ -74,15 +172,30 @@ ColumnLayout {
         }
         FigmaFormRow {
             preferenceStyle: true
-            title: "文本处理服务"
-            description: pane.controller.activeTextModel || "尚未选择文本模型"
-            FigmaAction {
-                objectName: "keyboardAiTextServiceButton"
+            title: "屏幕上下文"
+            description: "润色时在本机识别前台窗口文字，再用所选模型整理。需要屏幕录制权限。"
+            PreferenceSwitch {
+                objectName: "keyboardPolishScreenContextSwitch"
                 Layout.alignment: Qt.AlignRight
-                text: "配置模型"
-                navigation: true
-                onClicked: pane.advancedSettingsRequested(5)
+                Accessible.name: "键盘润色的屏幕上下文"
+                checked: keyboardAi.settings.values.polishScreenContextEnabled
+                onClicked: keyboardAi.settings.setValue("polishScreenContextEnabled", checked)
             }
+        }
+        ModelPicker {
+            Layout.fillWidth: true
+            title: "润色模型"
+            settings: pane.controller.modelSettings
+            usage: "keyboard"
+            onConfigureRequested: kind => pane.modelSetupRequested(kind)
+        }
+        ModelPicker {
+            Layout.fillWidth: true
+            visible: keyboardAi.settings.values.polishScreenContextEnabled
+            title: "屏幕上下文模型"
+            settings: pane.controller.modelSettings
+            usage: "ocr"
+            onConfigureRequested: kind => pane.modelSetupRequested(kind)
         }
         UiNotice {
             Layout.fillWidth: true
@@ -98,6 +211,48 @@ ColumnLayout {
         visible: pane.expandedSection === "audio"
         title: "麦克风与语音"; symbol: "microphone"
         description: "连接期间可修改；正在进行的语音处理完成后，再应用新的音频来源与启停方式。"
+        ModelPicker {
+            Layout.fillWidth: true
+            title: "语音识别模型"
+            settings: pane.controller.modelSettings
+            usage: "speech"
+            onConfigureRequested: kind => pane.modelSetupRequested(kind)
+        }
+        FigmaFormRow {
+            preferenceStyle: true
+            title: "热词库"
+            FigmaAction {
+                objectName: "audioVocabularyButton"
+                Layout.alignment: Qt.AlignRight
+                text: "管理热词"
+                navigation: true
+                onClicked: pane.hotwordLibraryRequested()
+            }
+        }
+        ModelPicker {
+            Layout.fillWidth: true
+            title: "听写与编辑模型"
+            settings: pane.controller.modelSettings
+            usage: "speechText"
+            onConfigureRequested: kind => pane.modelSetupRequested(kind)
+        }
+        FigmaAction {
+            objectName: "enableVoiceFromAudioSettingsButton"
+            Layout.alignment: Qt.AlignRight
+            visible: pane.controller.connected && !pane.controller.voiceRuntimeReady
+            enabled: !pane.controller.voiceRetryPending && !pane.controller.busy && !pane.controller.touchpad.blocksVoice
+                && (pane.controller.modelSettings.selections.speech?.rows || []).some(row =>
+                    row.id === pane.controller.modelSettings.selections.speech.selected)
+            text: pane.controller.voiceRetryPending ? "正在准备语音…" : "启用语音识别"
+            primary: true
+            onClicked: pane.controller.enableConfiguredVoice()
+        }
+        UiNotice {
+            Layout.fillWidth: true
+            visible: pane.controller.connected && !pane.controller.voiceRuntimeReady && text.length > 0
+            text: pane.controller.voiceRetryPending ? pane.controller.statusDetail : pane.controller.voiceRuntimeError
+            warning: !pane.controller.voiceRetryPending
+        }
         UiNotice {
             objectName: "audioSettingsStatus"
             Layout.fillWidth: true
@@ -309,7 +464,7 @@ ColumnLayout {
         FigmaFormRow {
             preferenceStyle: true
             title: "OCR 截图上文传入"
-            description: "开启后，屏幕文字固定由火山方舟 DeepSeek V4.1 Flash 整理，完成后供自动判断和编辑使用。截图与原始 OCR 始终保存到记录。下次录音生效。"
+            description: "将整理后的屏幕文字用于自动判断和编辑。下次录音生效。"
             PreferenceSwitch {
                 objectName: "ocrContextSwitch"
                 Layout.alignment: Qt.AlignRight
@@ -317,6 +472,14 @@ ColumnLayout {
                 checked: pane.controller.ocrContextEnabled
                 onClicked: pane.controller.ocrContextEnabled = checked
             }
+        }
+        ModelPicker {
+            Layout.fillWidth: true
+            visible: pane.controller.ocrContextEnabled
+            title: "屏幕上下文模型"
+            settings: pane.controller.modelSettings
+            usage: "ocr"
+            onConfigureRequested: kind => pane.modelSetupRequested(kind)
         }
         FigmaFormRow {
             preferenceStyle: true
@@ -366,6 +529,14 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: pane.expandedSection === "agent"
         AgentSetupRows { agent: pane.controller.agent }
+        ModelPicker {
+            Layout.fillWidth: true
+            visible: pane.controller.agent.workflowPipelineEnabled === true
+            title: "Workflow 模型"
+            settings: pane.controller.modelSettings
+            usage: "agent"
+            onConfigureRequested: kind => pane.modelSetupRequested(kind)
+        }
     }
 
     BrowserExtensionSettings {
@@ -375,12 +546,61 @@ ColumnLayout {
         onSetupRequested: function(browser) { pane.browserSetupRequested(browser) }
     }
 
-    AdvancedSettingsPage {
-        id: advancedServices
+    ColumnLayout {
+        objectName: "voiceNotesSettings"
+        Layout.fillWidth: true
+        visible: pane.expandedSection === "notes"
+        spacing: 20
+        ModelPicker {
+            Layout.fillWidth: true
+            title: "转写模型"
+            settings: pane.controller.modelSettings
+            usage: "notesAsr"
+            onConfigureRequested: kind => pane.modelSetupRequested(kind)
+        }
+        ModelPicker {
+            Layout.fillWidth: true
+            title: "摘要与备忘模型"
+            settings: pane.controller.modelSettings
+            usage: "notesText"
+            onConfigureRequested: kind => pane.modelSetupRequested(kind)
+        }
+    }
+
+    ColumnLayout {
+        objectName: "advancedSettingsPage"
         Layout.fillWidth: true
         visible: pane.expandedSection === "advanced"
-        controller: pane.controller
-        onGpuSetupRequested: pane.gpuSetupRequested()
+        spacing: 18
+        FigmaAction {
+            objectName: "modelToolsButton"
+            visible: !modelCatalog.detailKind || pane.modelToolsKind !== ""
+            Layout.alignment: Qt.AlignRight
+            text: pane.modelToolsKind ? "返回模型" : "运行设置"
+            onClicked: {
+                pane.modelToolsKind = pane.modelToolsKind ? "" : "all"
+                pane.resetScrollRequested()
+            }
+        }
+        ModelCatalog {
+            id: modelCatalog
+            Layout.fillWidth: true
+            visible: pane.modelToolsKind === ""
+            controller: pane.controller.modelSettings
+            onResetScrollRequested: pane.resetScrollRequested()
+            onToolsRequested: kind => {
+                pane.modelToolsKind = kind
+                pane.resetScrollRequested()
+            }
+        }
+        AdvancedSettingsPage {
+            objectName: "modelRuntimeSettings"
+            Layout.fillWidth: true
+            visible: pane.modelToolsKind !== ""
+            kind: pane.modelToolsKind
+            controller: pane.controller
+            onGpuSetupRequested: pane.gpuSetupRequested()
+        }
     }
 
     ColumnLayout {

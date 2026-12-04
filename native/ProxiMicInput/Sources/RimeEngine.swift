@@ -39,11 +39,13 @@ final class RimeRuntime {
               let applicationSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
         else { return nil }
         let userDataDirectory = applicationSupport.appendingPathComponent("Mythlink/Rime", isDirectory: true)
-        let configuredPath = UserDefaults.standard.string(forKey: "MythlinkRimeHotwordPath")
-        let vocabulary = configuredPath.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
-            ?? applicationSupport.appendingPathComponent("ProxiMic Voice/data/hotwords.json")
-        return RimeRuntime(sharedDataDirectory: dictionaryDirectory, userDataDirectory: userDataDirectory,
-                           vocabulary: vocabulary)
+        let fallbackVocabulary = applicationSupport.appendingPathComponent("ProxiMic Voice/data/hotwords.json")
+        return RimeRuntime(sharedDataDirectory: dictionaryDirectory, userDataDirectory: userDataDirectory, vocabulary: {
+            guard let path = UserDefaults.standard.string(forKey: "MythlinkRimeHotwordPath"), path.hasPrefix("/") else {
+                return fallbackVocabulary
+            }
+            return URL(fileURLWithPath: path)
+        })
     }()
 
     fileprivate static let bundleDataDirectory: URL? = {
@@ -58,7 +60,7 @@ final class RimeRuntime {
     private let wubiTableURL: URL
     fileprivate lazy var wubiCodeHints = Self.loadWubiCodeHints(wubiTableURL)
 
-    init?(sharedDataDirectory: URL, userDataDirectory: URL, vocabulary: URL? = nil) {
+    init?(sharedDataDirectory: URL, userDataDirectory: URL, vocabulary: (() -> URL)? = nil) {
         guard let api = MythlinkRimeAPI()?.pointee else { return nil }
         do {
             try FileManager.default.createDirectory(at: userDataDirectory, withIntermediateDirectories: true)
@@ -182,6 +184,14 @@ final class RimeSession {
         guard index >= 0 else { return .ignored }
         if let menu = personalMenu, menu.words.indices.contains(index) {
             let word = menu.words[index]
+            if let schema, let vocabulary = runtime.personalVocabulary {
+                vocabulary.refresh(for: schema)
+                // A hotword can be disabled while its candidate is already on screen.
+                // Refresh the menu without substituting a newly ranked candidate for the user's choice.
+                guard vocabulary.candidates(for: menu.input, schema: schema).contains(word) else {
+                    return result(handled: true)
+                }
+            }
             clear()
             return RimeKeyResult(handled: true, commit: word, composition: nil)
         }

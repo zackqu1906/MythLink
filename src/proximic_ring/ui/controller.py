@@ -77,8 +77,9 @@ from ..voice.interaction_associations import (
     RecentFailureCoordinator,
 )
 from ..voice.modification_dataset import ModificationDatasetCollector
+from ..voice.hotwords import ASR_HOTWORD_BACKENDS
 from ..runtime_paths import app_data_root, is_frozen, resource_root
-from ..text_processing.service_profiles import load_service, select_service
+from ..text_processing.service_profiles import TextModelCatalog, load_service, select_service
 from ..text_processing.model import (TEXT_MODE_POLISH, ROUTED_EDIT_HYBRID, ROUTED_EDIT_ORIGINAL,
     LLM_PROVIDER_BAILIAN,
     ROUTED_EDIT_VARIANT_LABELS, selectable_routed_edit_variant)
@@ -512,7 +513,8 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
             )
         )
         self._automatic_dictation_cleanup_enabled = self._bool_setting("input/automaticDictationCleanupEnabled", True)
-        text_service = load_service(self._settings)
+        text_catalog = TextModelCatalog(self._settings)
+        text_service = text_catalog.resolve(text_catalog.default_model_id()) or load_service(self._settings)
         saved_variant = self._settings.value("input/routedEditVariant", ROUTED_EDIT_HYBRID)
         # The previous release also persisted its default during service migration.
         # Convert it once so a subsequent explicit selection of the old editor sticks.
@@ -645,6 +647,10 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
         )
         from .voice.hotword_controller import HotwordController
         self._hotwords = HotwordController(app_data_root() / "data" / "hotwords.json", self)
+        if self._settings.contains("asr/funasrNanoHotwords") and not self._bool_setting("asr/sharedHotwordsV1", False):
+            legacy_words = normalize_funasr_nano_hotwords(self._settings.value("asr/funasrNanoHotwords", ""))
+            if self._hotwords.import_legacy_words(legacy_words):
+                self._settings.setValue("asr/sharedHotwordsV1", True)
         from .voice.practice_controller import VoicePracticeController
         self._voice_practice = VoicePracticeController(self._practice_configuration, self)
         self._hotword_legacy_epoch = uuid.uuid4().hex
@@ -762,11 +768,14 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
                 str(default_funasr_repo) if default_funasr_repo.exists() else "",
             )
         )
-        self._funasr_hotwords = "\n".join(
-            normalize_funasr_nano_hotwords(
-                str(self._settings.value("asr/funasrNanoHotwords", ""))
-            )
-        )
+        from .model_settings import ModelSettings
+        self._model_settings = ModelSettings(self, text_catalog)
+        try:
+            speech_profile = self._model_settings.speech_profile("speech")
+        except ValueError:
+            speech_profile = None
+        if speech_profile is not None:
+            self._apply_speech_model(*speech_profile)
         macos_output_migrated = self._bool_setting(
             "input/macosDesktopOutputMigrated", False
         )
@@ -854,6 +863,7 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
         self._voice_notes = VoiceNotesController(
             app_data_root() / "data" / "voice-notes", self._voice_note_configuration,
             text_processor.format_voice_note, self, play_audio=self._play_voice_file,
+            hotwords_provider=self._hotwords.store.snapshot,
         )
         self.playingVoiceChanged.connect(
             lambda: self._voice_notes.set_playing_path(self._playing_voice_path)
@@ -875,7 +885,11 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
         from .voice.dictation_preview import DictationPreviewController
         from .voice.keyboard_polish import KeyboardPolishController
         self._dictation_preview = DictationPreviewController(self)
-        self._keyboard_polish = KeyboardPolishController(self, text_processor.suggest_keyboard_polish)
+        self._keyboard_polish = KeyboardPolishController(
+            self, text_processor.suggest_keyboard_polish,
+            prepare_screen_context=self._prepare_keyboard_polish_screen_context,
+            settings_provider=lambda: self._feature_llm_settings("keyboard"),
+        )
         self._inline_input.set_automatic_polish(self._bool_setting("input/automaticPolish", DEFAULT_AUTOMATIC_POLISH))
         self._inline_input.began.connect(self._begin_voice_capture)
         from .voice.tutorial_controller import VoiceTutorialController
@@ -1267,6 +1281,10 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
     @Property(QObject, constant=True)
     def agent(self) -> QObject:
         return self._agent
+
+    @Property(QObject, constant=True)
+    def modelSettings(self) -> QObject:
+        return self._model_settings
 
     @Property(QObject, constant=True)
     def gestureTrigger(self) -> QObject:
@@ -3542,18 +3560,9 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
     def funasrRepo(self, value: str) -> None:
         self._set_setting("_funasr_repo", str(value), "asr/funasrRepo")
 
-    @Property(str, notify=settingsChanged)
-    def asrHotwords(self) -> str:
-        return self._funasr_hotwords
-
-    @asrHotwords.setter
-    def asrHotwords(self, value: str) -> None:
-        normalized = "\n".join(normalize_funasr_nano_hotwords(str(value)))
-        self._set_setting(
-            "_funasr_hotwords",
-            normalized,
-            "asr/funasrNanoHotwords",
-        )
+    @Property(bool, notify=settingsChanged)
+    def voiceHotwordBiasAvailable(self) -> bool:
+        return self._asr_backend in ASR_HOTWORD_BACKENDS
 
     @Property(QObject, constant=True)
     def hotwords(self):
@@ -4873,17 +4882,19 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
 
     @Slot()
     def warmLocalModel(self) -> None:
-        if self._llm_provider != LLM_PROVIDER_LOCAL:
-            self._append_log("已选择火山方舟，收到语音结果后将按需调用线上模型")
+        settings = self._voice_llm_settings()
+        if settings.provider != LLM_PROVIDER_LOCAL:
+            self._append_log("已选择在线文本服务，收到语音结果后将按需调用模型")
             return
         if self._llm_warmup_requested or self._quitting:
             return
-        if not self.localModelInstalled:
+        if not all(path and Path(path).expanduser().is_file()
+                   for path in (settings.local_server_path, settings.local_model_path)):
             self._append_log("本地文本模型尚未安装，可在设置中按需下载")
             return
         self._llm_warmup_requested = True
         self._append_log("正在后台加载并预热本地文本模型…")
-        self._text_processing_worker.warmup(self._voice_llm_settings())
+        self._text_processing_worker.warmup(settings)
 
     @Slot(str, float)
     def _apply_llm_warmup_finished(self, error: str, latency_s: float) -> None:
@@ -7505,6 +7516,17 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
             if isinstance(app_event, InputSourceGestureEvent):
                 self._app_gestures.handle_input_source(app_event)
                 return
+        if app_event.route == "keyboard_polish":
+            reason = self._app_gestures._override_stop_reason(app_event)
+            if reason or not self._keyboard_polish.cancel_for_gesture(app_event.created):
+                self._app_gestures._stop_trace(app_event, reason or "keyboard_polish_target_changed")
+                return
+            record_id = getattr(event, "record_id", "")
+            self._event_log("GESTURE_ACTION", gesture=name, record_id=record_id, action=ACTION_CANCEL,
+                            reason="keyboard_polish_cancelled", _live_message="[手势] 取消键盘 AI")
+            from ..gestures.history import observe_gesture
+            observe_gesture(self, record_id, action="取消键盘 AI", status="triggered")
+            return
         if app_event.route != "input":
             self._ring_gestures.handle_outside(app_event, connection)
             return
@@ -8891,7 +8913,6 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
             asr_language=self._asr_language,
             streaming_sensevoice_repo=repo,
             funasr_nano_repo=funasr_repo,
-            funasr_nano_hotwords=self._funasr_hotwords,
             asr_gain_db=self._asr_gain_db,
             # Keep RuntimeSettings/CLI reusable default at 1.0 s; the desktop
             # product intentionally retains a little more leading context.
@@ -8940,22 +8961,47 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
         elif self._asr_backend == "streaming_sensevoice":
             options = {"repo": self._streaming_repo, "final_redecode": "false"}
         elif self._asr_backend == "funasr_nano":
-            options = {"repo": self._funasr_repo, "final_redecode": "false",
-                       "hotwords": ",".join(normalize_funasr_nano_hotwords(self._funasr_hotwords))}
+            options = {"repo": self._funasr_repo, "final_redecode": "false"}
         return ASRBackendSettings(
             model=self._asr_model.strip() or None, device=self._asr_device,
             language=self._asr_language, options=options,
         )
 
+    def _speech_model_locked(self) -> bool:
+        return self._voice_runtime_ready or self._voice_retry_pending or self._busy or self._voice_practice.active
+
+    def _apply_speech_model(self, backend, settings):
+        self._asr_backend = backend
+        self._asr_model = settings.model or ""
+        self._settings.setValue("asr/backend", backend)
+        self._settings.setValue("asr/model", self._asr_model)
+        options = settings.options
+        if backend == "volcengine":
+            self._asr_api_key = options.get("api_key", "")
+        elif backend == "bailian":
+            self._bailian_api_key = options.get("api_key", "")
+            self._bailian_api_host = options.get("api_host", "")
+        elif backend == "funasr_nano":
+            self._funasr_repo = options.get("repo", self._funasr_repo)
+        elif backend == "streaming_sensevoice":
+            self._streaming_repo = options.get("repo", self._streaming_repo)
+
     def _voice_note_configuration(self):
-        asr = self._asr_backend_settings()
-        if self._asr_backend == "funasr_nano":
+        try:
+            profile = self._model_settings.speech_profile("notesAsr")
+        except ValueError:
+            profile = "", self._asr_backend_settings()
+        backend, asr = profile or (self._asr_backend, self._asr_backend_settings())
+        if backend == "funasr_nano":
             asr = replace(asr, options={**asr.options, "final_redecode": "true"})
-        return self._asr_backend, asr, self._llm_settings()
+        return backend, asr, self._feature_llm_settings("notesText")
+
+    def _feature_llm_settings(self, usage: str) -> LLMSettings:
+        return self._model_settings.text_settings(usage, self._llm_settings())
 
     def _llm_settings(self) -> LLMSettings:
         local_selected = self._llm_provider == LLM_PROVIDER_LOCAL
-        return LLMSettings(
+        legacy = LLMSettings(
             enabled=self._llm_enabled,
             base_url=(
                 DEFAULT_LOCAL_BASE_URL
@@ -8978,6 +9024,8 @@ class AppController(VoiceModesMixin, VoiceCaptureMixin, AutomaticVoiceMixin, Man
             api_key="" if local_selected else self._llm_api_key.strip(),
             qwen_thinking_enabled=self._qwen_thinking_enabled,
         )
+        model_settings = getattr(self, "_model_settings", None)
+        return model_settings.text_settings("speechText", legacy) if model_settings is not None else legacy
 
     def _voice_llm_settings(
         self,

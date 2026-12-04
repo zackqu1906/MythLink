@@ -26,19 +26,25 @@ final class RimePersonalVocabulary {
         let size: UInt64?
     }
 
-    private let source: URL
+    private let source: () -> URL
     private let wubiTable: URL
+    private var loadedSource: URL?
     private var revision: FileRevision?
     private var words: [String] = []
     private var dictionaries: [RimeSchema: [String: [String]]] = [:]
     private lazy var wubiStems = Self.loadWubiStems(wubiTable)
 
-    init(source: URL, sharedDataDirectory: URL) {
+    init(source: @escaping () -> URL, sharedDataDirectory: URL) {
         self.source = source
         self.wubiTable = sharedDataDirectory.appendingPathComponent("wubi86.dict.yaml")
     }
 
     func refresh(for schema: RimeSchema) {
+        let source = source()
+        if source != loadedSource {
+            loadedSource = source
+            clearLibrary()
+        }
         do {
             let attributes = try FileManager.default.attributesOfItem(atPath: source.path)
             let current = FileRevision(number: (attributes[.systemFileNumber] as? NSNumber)?.uint64Value,
@@ -54,9 +60,7 @@ final class RimePersonalVocabulary {
         } catch let error as NSError {
             if error.domain == NSCocoaErrorDomain,
                [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
-                words.removeAll()
-                dictionaries.removeAll()
-                revision = nil
+                clearLibrary()
             }
             return
         }
@@ -67,6 +71,12 @@ final class RimePersonalVocabulary {
             codes[code, default: []].append(word)
         }
         dictionaries[schema] = codes
+    }
+
+    private func clearLibrary() {
+        revision = nil
+        words.removeAll()
+        dictionaries.removeAll()
     }
 
     func candidates(for input: String, schema: RimeSchema) -> [String] {

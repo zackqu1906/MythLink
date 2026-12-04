@@ -143,6 +143,14 @@ def test_voice_notes_sidebar_opens_todos_memos_and_original_recordings(inline_ui
     QTest.qWait(40)
     assert notes_page.property("visible")
     assert notes_page.findChild(QObject, "voiceNotesEmpty").property("visible")
+    click(notes_page.findChild(QObject, "voiceNotesModelsButton"))
+    preferences = root.findChild(QObject, "runtimeSettingsDialog")
+    QTest.qWait(140)
+    assert preferences.property("opened") and preferences.property("selectedCategory") == "audio"
+    assert visual_child(root.contentItem(), "settingsVoiceNotesEntry").property("checked")
+    assert root.findChild(QObject, "voiceNotesSettings").property("visible")
+    QMetaObject.invokeMethod(preferences, "close")
+    QTest.qWait(140)
 
     notes.records = [{
         "id": "ringo:1", "recordedAt": f"{first} 15:00:44", "duration": "0:12",
